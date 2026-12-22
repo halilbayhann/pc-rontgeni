@@ -25,7 +25,7 @@ Windows bilgisayarın parçalarını, sağlığını ve geçmişini tek pencered
 
 ## Gereksinimler
 
-- Windows 10 ve 11'de denendi. .NET Framework 4.5 yeterli (Windows 8 ve sonrasında hazır gelir).
+- Windows 10'da denendi; Windows 11'de çalışması beklenir ama henüz denenmedi. .NET Framework 4.5 yeterli (Windows 8 ve sonrasında hazır gelir).
 - Windows 7 SP1 ve 8.1'de açılması hedeflendi ama denenmedi. Orada bazı özellikler yok: kamera testi, Windows başlangıcındaki programları açıp kapama (Windows 7'de "msconfig" önerilir), Ayarlar uygulaması bağlantıları (Denetim Masası açılır).
 - Dosya dijital olarak imzalı değil. İlk açılışta Windows SmartScreen uyarı verirse "Ek bilgi" ve "Yine de çalıştır" deyin.
 - Yönetici izni şart değil. Disk ömrü, açılış süresi ve uzun dönem program kullanımı gibi bilgiler için program içindeki "Yönetici olarak aç" düğmesi kullanılır.
