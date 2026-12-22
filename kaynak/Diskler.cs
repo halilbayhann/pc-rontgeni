@@ -17,7 +17,9 @@ namespace PCRontgeni
     {
         public int No; public string Model = "", Seri = "", Surum = "", Veriyolu = "", Tur = "", Saglik = "", Bolumleme = "";
         public double Boyut; public bool Cikarilir; public bool? Trim;
-        public int? Sicaklik, Omur; public double? Saat, Acilis, Yazilan, Okunan, AniKapanma, Devir;
+        public int? Sicaklik, Omur, UyariIsi; public double? Saat, Acilis, Yazilan, Okunan, AniKapanma, Devir;   // UyariIsi: diskin kendi bildirdiği uyarı sıcaklığı
+        // Diskin kendi eşiği, yoksa türüne göre makul sınır
+        public int IsiSiniri { get { return UyariIsi ?? (Veriyolu == "NVMe" || Tur.Contains("NVMe") ? 70 : Tur.Contains("SSD") ? 65 : 55); } }
         public List<SmartOzellik> Smart = new List<SmartOzellik>();
         public List<Birim> Birimler = new List<Birim>();
         public Durum D = Durum.Yok; public List<string> Uyarilar = new List<string>();
@@ -100,7 +102,7 @@ namespace PCRontgeni
                     var bl = bolum.Where(x => (int)x.N("DiskIndex") == i).ToList();
                     if (bl.Count > 0) d.Bolumleme = bl.Any(x => x.S("Type").StartsWith("GPT")) ? "GPT" : "MBR";
                     b = Sorgu(h, 52, 512, out n);
-                    if (b != null && n >= 32 && BitConverter.ToInt16(b, 12) > 0) { int t = BitConverter.ToInt16(b, 26); if (t > 0 && t < 120) d.Sicaklik = t; }
+                    if (b != null && n >= 32 && BitConverter.ToInt16(b, 12) > 0) { int t = BitConverter.ToInt16(b, 26); if (t > 0 && t < 120) d.Sicaklik = t; int u = BitConverter.ToInt16(b, 10); if (u >= 45 && u < 100) d.UyariIsi = u; }
                     if (vy == 17) Nvme(h, d);
                     else if (vy == 3 || vy == 11 || vy == 8) AtaSmart(i, d);
                     if (!d.SmartOkundu && Y.Yonetici && (vy == 3 || vy == 11 || vy == 8))
@@ -149,19 +151,26 @@ namespace PCRontgeni
             BitConverter.GetBytes(50).CopyTo(g, 0); BitConverter.GetBytes(3).CopyTo(g, 8); BitConverter.GetBytes(2).CopyTo(g, 12); BitConverter.GetBytes(2).CopyTo(g, 16);
             BitConverter.GetBytes(40).CopyTo(g, 24); BitConverter.GetBytes(512).CopyTo(g, 28);
             int n; var c = Win32.Io(h, 0x2D1400, g, g.Length, out n); if (c == null || n < 48 + 200) return;
-            int k = 8 + BitConverter.ToInt32(c, 24); if (k + 200 > c.Length) return;
+            int k = 8 + BitConverter.ToInt32(c, 24); if (k + 200 > c.Length) return; NvmeCoz(c, k, d);
+        }
+        // NVMe sağlık kaydı (SMART / Health Information, 512 bayt), k: kaydın başladığı yer
+        public static void NvmeCoz(byte[] c, int k, FizikselDisk d)
+        {
             int t = BitConverter.ToUInt16(c, k + 1) - 273; if (t > 0 && t < 120) d.Sicaklik = t;
             int yedek = c[k + 3], yedekEsik = c[k + 4], kul = c[k + 5], kritik = c[k];
             d.Omur = Math.Max(0, 100 - kul); d.Okunan = U128(c, k + 32) * 512000; d.Yazilan = U128(c, k + 48) * 512000;
             d.Acilis = U128(c, k + 112); d.Saat = U128(c, k + 128); d.AniKapanma = U128(c, k + 144); double hata = U128(c, k + 160);
             d.SmartOkundu = true;
             Action<string, double, Durum, string> ek = (ad, v, dr, y) => d.Smart.Add(new SmartOzellik { Ad = ad, Ham = (ulong)Math.Min(v, 1e19), D = dr, Yorum = y });
-            ek("Yedek alan (%)", yedek, yedek <= yedekEsik ? Durum.Kotu : Durum.Iyi, "Eşik %" + yedekEsik);
+            // NVMe: yedek alan eşiğin ALTINA düşünce sorun sayılır (eşite değil). Kritik bayrağın 1. biti yalnız sıcaklık aşımıdır.
+            bool yedekAz = yedek < yedekEsik, isiBayragi = (kritik & 2) != 0, digerBayrak = (kritik & ~2) != 0;
+            ek("Yedek alan (%)", yedek, yedekAz ? Durum.Kotu : Durum.Iyi, "Eşik %" + yedekEsik);
             ek("Kullanılan ömür (%)", kul, kul >= 90 ? Durum.Kotu : kul >= 75 ? Durum.Uyari : Durum.Iyi, "%100 üreticinin öngördüğü ömrün sonu");
             ek("Ortam / veri bütünlüğü hatası", hata, hata > 0 ? Durum.Kotu : Durum.Iyi, "0 olmalı");
             ek("Ani kapanma", d.AniKapanma.Value, Durum.Yok, "Elektrik kesilerek kapanma sayısı");
-            ek("Kritik uyarı bayrağı", kritik, kritik != 0 ? Durum.Kotu : Durum.Iyi, "0 olmalı");
-            if (kritik != 0 || hata > 0 || yedek <= yedekEsik) { d.D = Durum.Kotu; d.Uyarilar.Add("NVMe sağlık kaydı sorun bildiriyor. Verilerinizi yedekleyin."); }
+            ek("Kritik uyarı bayrağı", kritik, digerBayrak ? Durum.Kotu : isiBayragi ? Durum.Uyari : Durum.Iyi, kritik == 0 ? "0 olmalı" : isiBayragi && !digerBayrak ? "Sıcaklık sınırı aşıldı" : "Disk sorun bildiriyor");
+            if (digerBayrak || hata > 0 || yedekAz) { d.D = Durum.Kotu; d.Uyarilar.Add("NVMe sağlık kaydı sorun bildiriyor. Verilerinizi yedekleyin."); }
+            else if (isiBayragi) { d.D = Durum.Uyari; d.Uyarilar.Add("Disk sıcaklık sınırını aştığını bildiriyor. Havalandırmayı kontrol edin; disk ısınınca yavaşlar."); }
             else if (kul >= 80) { d.D = Durum.Uyari; d.Uyarilar.Add("SSD ömrünün %" + kul + "'i kullanılmış."); }
             else if (d.D == Durum.Yok) d.D = Durum.Iyi;
         }
@@ -199,7 +208,9 @@ namespace PCRontgeni
             if (v == null || v.Length < 362) return;
             var esikler = new Dictionary<int, int>();
             if (e != null) for (int i = 0; i < 30; i++) { int k = 2 + i * 12; if (k + 1 < e.Length && e[k] != 0) esikler[e[k]] = e[k + 1]; }
-            bool ssd = d.Tur.Contains("SSD"), kioxia = System.Text.RegularExpressions.Regex.IsMatch(d.Model ?? "", "KIOXIA|TOSHIBA", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            bool ssd = d.Tur.Contains("SSD"), kioxia = System.Text.RegularExpressions.Regex.IsMatch(d.Model ?? "", "KIOXIA|TOSHIBA", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant), intel = System.Text.RegularExpressions.Regex.IsMatch(d.Model ?? "", @"INTEL|SSDSC", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            // Kalan ömür için hangi özelliğe güvenilir: 231 > 202 > 177 > 173. 233 yalnız Intel'de ömürdür, başkasında anlamı değişir; 169 başka bilgi yoksa kullanılır.
+            int omurSira = 0;
 #if TEST
             SonHam = v;
 #endif
@@ -231,7 +242,11 @@ namespace PCRontgeni
                     case 169: case 231: case 233: case 177: case 173: case 202:
                         if (kioxia && (id == 169 || id == 173)) { if (id == 169) o.Yorum = dusuk == 0 ? "0, iyi" : ""; break; }
                         if ((id == 169 || id == 173 || id == 177) && ham == 0 && o.Deger == 100) break;      // boş değer, ömür bilgisi değil
-                        if (ssd && o.Deger > 0 && o.Deger <= 100) { o.Yorum = "Kalan yaklaşık %" + o.Deger; if (!d.Omur.HasValue || id == 231 || id == 169 || id == 233) d.Omur = o.Deger; }
+                        if (ssd && o.Deger > 0 && o.Deger <= 100)
+                        {
+                            int sira = id == 233 ? (intel ? 6 : 1) : id == 231 ? 5 : id == 202 ? 4 : id == 177 ? 3 : id == 173 ? 2 : 1;
+                            o.Yorum = "Kalan yaklaşık %" + o.Deger + (sira == 1 ? " (bu numaranın anlamı üreticiye göre değişebilir)" : ""); if (sira > omurSira) { d.Omur = o.Deger; omurSira = sira; }
+                        }
                         break;
                     case 241: case 246: if (ham > 1000000000UL) { d.Yazilan = ham * 512.0; o.Yorum = "yaklaşık " + Y.Boyut(ham * 512.0); } else o.Yorum = "birimi üreticiye göre değişir"; break;
                     case 242: if (ham > 1000000000UL) { d.Okunan = ham * 512.0; o.Yorum = "yaklaşık " + Y.Boyut(ham * 512.0); } else o.Yorum = "birimi üreticiye göre değişir"; break;
@@ -253,7 +268,8 @@ namespace PCRontgeni
     {
         public string Ad = "", Uretici = "", Seri = "", Kimya = ""; public double Tasarim, Dolu, Simdi; public int Dongu; public double Volt, Guc; public int? Sicaklik; public DateTime? Uretim; public bool Goreli;
        
-        public double Saglik { get { return Tasarim > 0 && Dolu > 0 ? Math.Min(1.0, Dolu / Tasarim) : -1; } }
+        // Göreli birim bildiren bataryada oran anlamsızdır (çoğu hep 100/100 der)
+        public double Saglik { get { return !Goreli && Tasarim > 0 && Dolu > 0 ? Math.Min(1.0, Dolu / Tasarim) : -1; } }
     }
     class BataryaBilgi
     {
@@ -309,7 +325,10 @@ namespace PCRontgeni
                 catch (Exception ex) { Y.Gunluk("batarya", ex); }
                 finally { Win32.CloseHandle(h); }
             }
-            try { r.Gecmis = Gecmis(); } catch (Exception ex) { Y.Gunluk("batarya geçmişi", ex); }
+            // powercfg yalnız batarya varken (ya da dizüstünde batarya görünmüyorsa, eski kayıt için) çalıştırılır
+            if (r.L.Count > 0 || Veri.Sis.D.Dizustu) try { r.Gecmis = Gecmis(); } catch (Exception ex) { Y.Gunluk("batarya geçmişi", ex); }
+            // Bazı bataryalar döngü sayısını doğrudan bildirmez ama Windows'un raporunda vardır
+            var sk = r.SonKayit; if (r.L.Count == 1 && r.L[0].Dongu <= 0 && sk != null && sk.Dongu > 0 && (DateTime.Now - sk.T).TotalDays < 15) r.L[0].Dongu = sk.Dongu;
             return r;
         }
 

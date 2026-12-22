@@ -41,6 +41,8 @@ namespace PCRontgeni
 #else
         public const bool DenemeVar = false;
 #endif
+        // Program yarıda kapandıysa (elektrik kesintisi, sonlandırma) kalan veritabanı kopyalarını siler
+        public static void ArtikSil() { try { foreach (string d in Directory.GetDirectories(Path.GetTempPath(), "pcr_srum_*")) try { if (Directory.GetCreationTime(d) < DateTime.Now.AddHours(-3)) Directory.Delete(d, true); } catch { } } catch { } }
         public static List<object> Tablolar()
         {
             acik = AcikSure; var guc = Veri.Guc.D;

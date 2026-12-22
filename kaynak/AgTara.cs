@@ -25,12 +25,16 @@ namespace PCRontgeni
         public string GorunenAd { get { return Takma != "" ? Takma : Ad != "" ? Ad : Tur != "" ? Tur : Uretici != "" ? Uretici + " cihazı" : "Adını bildirmeyen cihaz"; } }
         public double IpSira { get { IPAddress a; return IPAddress.TryParse(Ip.Split(',')[0], out a) ? AgTara.Sayi(a) : 0; } }
     }
-    class AgKart { public IPAddress Ip, Gecit; public uint Maske; public int No; public string Mac; }
+    class AgKart { public IPAddress Ip, Gecit; public uint Maske; public int No; public string Mac; public bool Daraltildi; }
 
     static class AgTara
     {
         [DllImport("iphlpapi.dll")] static extern int GetIpNetTable2(ushort aile, out IntPtr t); [DllImport("iphlpapi.dll")] static extern void FreeMibTable(IntPtr t); [DllImport("iphlpapi.dll")] static extern int ResolveIpNetEntry2(IntPtr r, IntPtr kaynak);
-        static readonly object kilit = new object(), dosyaKilit = new object(); public static volatile bool Calisiyor; static string Dosya { get { return Path.Combine(Y.VeriKlasoru, "ag_cihazlari.tsv"); } }
+        static readonly object kilit = new object(), dosyaKilit = new object(); public static volatile bool Calisiyor; public static string Dosya { get { return Path.Combine(Y.VeriKlasoru, "ag_cihazlari.tsv"); } }
+        public static string SonNot = "";      // son taramayla ilgili kullanıcıya söylenecek not
+        // VPN, Tailscale, sanal makine kartları: modem ararken ve hız testinde atlanır
+        public static bool SanalKart(NetworkInterface n) { return Regex.IsMatch(n.Description + " " + n.Name, "Virtual|VMware|Hyper-V|VirtualBox|TAP|Wintun|Tailscale|ZeroTier|WireGuard|VPN|vEthernet|Loopback", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); }
+        class Bayrak { public bool Bitti; }
         public static uint Sayi(IPAddress a) { var b = a.GetAddressBytes(); return (uint)(b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]); }
         static IPAddress Adres(uint s) { return new IPAddress(new[] { (byte)(s >> 24), (byte)(s >> 16), (byte)(s >> 8), (byte)s }); }
         static string MacYaz(byte[] b, int bas, int n) { return string.Join(":", b.Skip(bas).Take(n).Select(x => x.ToString("X2")).ToArray()); }
@@ -40,7 +44,7 @@ namespace PCRontgeni
             var l = new List<Tuple<int, AgKart>>(); foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback || n.NetworkInterfaceType == NetworkInterfaceType.Tunnel || n.NetworkInterfaceType == NetworkInterfaceType.Ppp) continue; var p = n.GetIPProperties(); var g = p.GatewayAddresses.Select(x => x.Address).FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork && Sayi(x) != 0); var u = p.UnicastAddresses.FirstOrDefault(x => x.Address.AddressFamily == AddressFamily.InterNetwork); if (g == null || u == null || u.IPv4Mask == null) continue;
-                uint m = Sayi(u.IPv4Mask); if (m < 0xFFFFFC00) m = 0xFFFFFF00; l.Add(Tuple.Create(Regex.IsMatch(n.Description, "Virtual|VMware|Hyper-V|TAP|Wintun|Tailscale|VPN", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ? 1 : 0, new AgKart { Ip = u.Address, Gecit = g, Maske = m, No = p.GetIPv4Properties().Index, Mac = MacYaz(n.GetPhysicalAddress().GetAddressBytes(), 0, 6) }));
+                uint m = Sayi(u.IPv4Mask); bool dar = m < 0xFFFFFC00; if (dar) m = 0xFFFFFF00; l.Add(Tuple.Create(SanalKart(n) ? 1 : 0, new AgKart { Ip = u.Address, Gecit = g, Maske = m, No = p.GetIPv4Properties().Index, Mac = MacYaz(n.GetPhysicalAddress().GetAddressBytes(), 0, 6), Daraltildi = dar }));
             }
             return l.OrderBy(x => x.Item1).Select(x => x.Item2).FirstOrDefault();
         }
@@ -87,16 +91,18 @@ namespace PCRontgeni
                 Calisiyor = true; try
                 {
                     var k = Baglanti(); if (k == null) throw new Exception("Bir ağa bağlı değilsiniz."); uint ben = Sayi(k.Ip), ag = ben & k.Maske, son = ag | ~k.Maske, gec = Sayi(k.Gecit); adim("Cihazlar aranıyor… On beş saniye kadar sürer."); var gelen = new List<Tuple<uint, int, byte[]>>(); bool dur = false; var lc = new Dictionary<uint, string>();
+                    SonNot = k.Daraltildi ? "Ağınız çok geniş; yalnız bu bilgisayarın bulunduğu 256 adreslik bölüm tarandı, diğer bölümlerdeki cihazlar listede yok." : "";
                     using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
                     {
+                        s.Bind(new IPEndPoint(IPAddress.Any, 0));      // ilk gönderim başarısız olsa da dinleyici bağlı bir sokete sahip olsun
                         try { s.IOControl(unchecked((int)0x9800000C), new byte[] { 0, 0, 0, 0 }, null); s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, k.Ip.GetAddressBytes()); s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 4); s.ReceiveBufferSize = 1 << 20; } catch { } Action<byte[], IPAddress, int> yolla = (b, a, p) => { try { s.SendTo(b, new IPEndPoint(a, p)); } catch { } };
                         var mdns = IPAddress.Parse("224.0.0.251"); var ssdp = IPAddress.Parse("239.255.255.250"); var sor = DnsSoru(0, false, "_googlecast._tcp.local", "_airplay._tcp.local", "_raop._tcp.local", "_companion-link._tcp.local", "_androidtvremote2._tcp.local", "_ipp._tcp.local", "_printer._tcp.local", "_pdl-datastream._tcp.local", "_hap._tcp.local", "_spotify-connect._tcp.local", "_smb._tcp.local", "_workstation._tcp.local", "_sonos._tcp.local", "_services._dns-sd._udp.local"); var ara = Encoding.ASCII.GetBytes("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: upnp:rootdevice\r\n\r\n");
-                        yolla(sor, mdns, 5353); s.ReceiveTimeout = 400; var al = new Thread(() => { var b = new byte[9000]; while (!dur) try { EndPoint u = new IPEndPoint(IPAddress.Any, 0); int n = s.ReceiveFrom(b, ref u); lock (gelen) if (gelen.Count < 20000) gelen.Add(Tuple.Create(Sayi(((IPEndPoint)u).Address), ((IPEndPoint)u).Port, b.Take(n).ToArray())); } catch (SocketException) { } catch (ObjectDisposedException) { return; } }) { IsBackground = true }; al.Start();
+                        yolla(sor, mdns, 5353); s.ReceiveTimeout = 400; var al = new Thread(() => { var b = new byte[9000]; while (!dur) try { EndPoint u = new IPEndPoint(IPAddress.Any, 0); int n = s.ReceiveFrom(b, ref u); lock (gelen) if (gelen.Count < 20000) gelen.Add(Tuple.Create(Sayi(((IPEndPoint)u).Address), ((IPEndPoint)u).Port, b.Take(n).ToArray())); } catch (SocketException x) { if (x.SocketErrorCode != SocketError.TimedOut) Thread.Sleep(50); } catch (ObjectDisposedException) { return; } catch (Exception x) { Y.Gunluk("ağ dinleme", x); return; } }) { IsBackground = true }; al.Start();
                         string gm0 = GecitMacBul(k); bool ilkmi = !Oku().Any(x => x.Gecit == gm0); for (int tur = 0; tur < (ilkmi ? 5 : 3); tur++) {      // her turda Windows üç kez sorar; uyuyan cihazlar için ilk tarama uzun
                             var var_ = Komsular(k.No); int n = 0; for (uint i = ag + 1; i < son; i++) { Tuple<string, int> v; if (i == ben || (var_.TryGetValue(i, out v) && v.Item2 == 5 && tur > 0)) continue; yolla(NBSTAT, Adres(i), 137); if (++n % 32 == 0) Thread.Sleep(15); } yolla(sor, mdns, 5353); yolla(ara, ssdp, 1900); Thread.Sleep(3300); }
                         // yanıt verenler; emin olunmayanlara bir kez daha sor
                         var kom = Komsular(k.No).Where(x => x.Key > ag && x.Key < son && x.Key != ben).ToList(); foreach (var x in kom.Where(x => x.Value.Item2 == 5)) lc[x.Key] = x.Value.Item1; adim("Yanıtlar doğrulanıyor…"); var bek = kom.Where(x => x.Value.Item2 != 5).Select(x => x.Key).ToList(); if (!lc.ContainsKey(gec) && !bek.Contains(gec)) bek.Add(gec); var is_ = bek.Select(x => { var t = new Thread(() => { string m = Sor(x, k.No); if (m != null) lock (lc) lc[x] = m; }, 131072) { IsBackground = true }; t.Start(); return t; }).ToList(); foreach (var t in is_) t.Join(6000);
-                        adim("Adları soruluyor…"); List<uint> ipler; lock (lc) ipler = lc.Keys.ToList(); for (int t = 0; t < 2; t++) { foreach (uint i in ipler) { yolla(DnsSoru((int)(i & 0xFFFF), true, Ters(i)), k.Gecit, 53); yolla(DnsSoru(0, false, Ters(i)), mdns, 5353); if (t == 0) yolla(NBSTAT, Adres(i), 137); } Thread.Sleep(900); } dur = true; al.Join(1000);
+                        adim("Adları soruluyor…"); List<uint> ipler; lock (lc) ipler = lc.Keys.ToList(); for (int t = 0; t < 2; t++) { foreach (uint i in ipler) { yolla(DnsSoru((int)(i & 0xFFFF), false, Ters(i)), k.Gecit, 53); yolla(DnsSoru(0, false, Ters(i)), mdns, 5353); if (t == 0) yolla(NBSTAT, Adres(i), 137); } Thread.Sleep(900); } dur = true; al.Join(1000);
                     }
                     var d = new Dictionary<uint, AgCihaz>(); string gm; lock (lc) { if (!lc.TryGetValue(gec, out gm)) gm = ""; foreach (var x in lc) d[x.Key] = new AgCihaz { Ip = Adres(x.Key).ToString(), Mac = x.Value }; } d[ben] = new AgCihaz { Ip = k.Ip.ToString(), Mac = k.Mac, AdN = Environment.MachineName }; if (gm == "") throw new Exception("Modem yanıt vermedi, biraz sonra yeniden deneyin.");
                     var yer = new Dictionary<uint, List<string>>(); foreach (var g in gelen)
@@ -104,7 +110,8 @@ namespace PCRontgeni
                         AgCihaz c; if (g.Item2 == 53 && g.Item1 == gec) { if (g.Item3.Length < 12) continue; int id = g.Item3[0] << 8 | g.Item3[1]; foreach (var x in DnsCoz(g.Item3)) if (x.Tur == 12) { var h = d.FirstOrDefault(y => (y.Key & 0xFFFF) == id).Value; if (h != null && h.AdD == "") h.AdD = Duz(x.Hedef).Split('.')[0]; } continue; }
                         if (!d.TryGetValue(g.Item1, out c)) continue; try { if (g.Item2 == 137) { string n = NbAd(g.Item3); if (n != "") c.AdN = n; } else if (g.Item2 == 5353) MdnsIsle(c, DnsCoz(g.Item3)); else { var m = Regex.Match(Encoding.ASCII.GetString(g.Item3), @"^LOCATION:\s*(http://\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline); if (m.Success) { List<string> yl; if (!yer.TryGetValue(g.Item1, out yl)) yer[g.Item1] = yl = new List<string>(); if (yl.Count < 4 && !yl.Contains(m.Groups[1].Value)) yl.Add(m.Groups[1].Value); } } } catch { }
                     }
-                    if (yer.Count > 0) { adim("Televizyon ve benzeri cihazlar okunuyor…"); var ts = yer.Select(x => { var t = new Thread(() => { foreach (string a in x.Value) Upnp(d[x.Key], x.Key, a); }) { IsBackground = true }; t.Start(); return t; }).ToList(); foreach (var t in ts) t.Join(6000); }
+                    // geç yanıt veren cihazın iş parçacığı, sonuçlar toplandıktan sonra kayda dokunmasın
+                    if (yer.Count > 0) { adim("Televizyon ve benzeri cihazlar okunuyor…"); var bb = new Bayrak(); var ts = yer.Select(x => { var t = new Thread(() => { foreach (string a in x.Value) Upnp(d[x.Key], x.Key, a, bb); }) { IsBackground = true }; t.Start(); return t; }).ToList(); var sn = System.Diagnostics.Stopwatch.StartNew(); foreach (var t in ts) t.Join(Math.Max(0, 8000 - (int)sn.ElapsedMilliseconds)); lock (bb) bb.Bitti = true; }
                     Uretici(d.Values); foreach (var x in d) { var c = x.Value; c.Ad = (x.Key == gec ? new[] { c.AdD, c.AdN, c.AdU, c.AdM } : new[] { c.AdM, c.AdU, c.AdN, c.AdD }).FirstOrDefault(y => y != "") ?? ""; if (Regex.IsMatch(c.Ad, @"^(\d+[.-]){3}\d+$|^(unknown|localhost|android|\*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) c.Ad = ""; c.Tur = Tahmin(c, x.Key == gec, x.Key == ben); }
                     return Birlestir(d.Values.GroupBy(x => x.Mac).Select(g => { var c = g.First(); if (g.Count() > 1) c.Ip = string.Join(", ", g.Select(x => x.Ip).ToArray()); return c; }).ToList(), gm, k.Mac);
                 }
@@ -112,14 +119,20 @@ namespace PCRontgeni
             }
         }
         // Açıklama dosyası yalnız yanıtı veren cihazın kendisinden okunur
-        static void Upnp(AgCihaz c, uint ip, string adres)
+        static void Upnp(AgCihaz c, uint ip, string adres, Bayrak bb)
         {
             try
             {
                 Uri u; IPAddress h; if (!Uri.TryCreate(adres, UriKind.Absolute, out u) || !IPAddress.TryParse(u.Host, out h) || h.AddressFamily != AddressFamily.InterNetwork || Sayi(h) != ip) return; var q = (HttpWebRequest)WebRequest.Create(u); q.Timeout = q.ReadWriteTimeout = 2500; q.AllowAutoRedirect = false; q.Proxy = null; string s; using (var r = q.GetResponse()) using (var o = new StreamReader(r.GetResponseStream(), Encoding.UTF8)) { var b = new char[65536]; int n = 0, z; while (n < b.Length && (z = o.Read(b, n, b.Length - n)) > 0) n += z; s = new string(b, 0, n); }
-                Func<string, string> al = e => { var m = Regex.Match(s, "<" + e + @">\s*([^<]{1,120}?)\s*</" + e + ">", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); return m.Success ? Duz(WebUtility.HtmlDecode(m.Groups[1].Value)) : ""; }; string fa = al("friendlyName"); bool ana = Regex.IsMatch(s, "InternetGatewayDevice"), yan = Regex.IsMatch(fa, "MediaShare|DLNA|WPS|Printer Service|^(\\d+\\.){3}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); if (fa != "" && (c.AdU == "" || ana) && (ana || !yan)) c.AdU = fa; if (c.Marka == "") c.Marka = al("manufacturer"); if (c.Tip == "") c.Tip = al("modelName"); if (Regex.IsMatch(s, "MediaRenderer|dial-multiscreen", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) c.Servis.Add("ekran"); if (Regex.IsMatch(s, "InternetGatewayDevice", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) c.Servis.Add("modem");
+                lock (bb) { if (bb.Bitti) return; UpnpIsle(c, s); }
             }
             catch { }
+        }
+        static void UpnpIsle(AgCihaz c, string s)
+        {
+            {
+                Func<string, string> al = e => { var m = Regex.Match(s, "<" + e + @">\s*([^<]{1,120}?)\s*</" + e + ">", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); return m.Success ? Duz(WebUtility.HtmlDecode(m.Groups[1].Value)) : ""; }; string fa = al("friendlyName"); bool ana = Regex.IsMatch(s, "InternetGatewayDevice"), yan = Regex.IsMatch(fa, "MediaShare|DLNA|WPS|Printer Service|^(\\d+\\.){3}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); if (fa != "" && (c.AdU == "" || ana) && (ana || !yan)) c.AdU = fa; if (c.Marka == "") c.Marka = al("manufacturer"); if (c.Tip == "") c.Tip = al("modelName"); if (Regex.IsMatch(s, "MediaRenderer|dial-multiscreen", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) c.Servis.Add("ekran"); if (Regex.IsMatch(s, "InternetGatewayDevice", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) c.Servis.Add("modem");
+            }
         }
         static void Uretici(IEnumerable<AgCihaz> l)
         {
@@ -145,12 +158,17 @@ namespace PCRontgeni
             lock (dosyaKilit)
             {
                 var l = Oku(); var z = DateTime.Now; var eski = l.Where(x => x.Gecit == gecit).ToList(); bool ilk = eski.Count == 0 || z - eski.Min(x => x.Ilk) < TimeSpan.FromMinutes(30);      // ilk yarım saatte çıkanlar da baştan beri var sayılır
+                var simdiki = new HashSet<string>(yeni.Select(x => x.Mac)); var alinan = new HashSet<AgCihaz>();
                 foreach (var c in yeni)
                 {
                     var e = eski.FirstOrDefault(x => x.Mac == c.Mac);
+                    // gizli (rastgele) adresini değiştiren telefon: aynı adla görülen eski kayıt aynı cihazdır, yeni sayılmaz
+                    if (e == null && c.Gizli && c.Ad != "") { e = eski.Where(x => x.Gizli && x.Ad == c.Ad && !simdiki.Contains(x.Mac) && !alinan.Contains(x)).OrderByDescending(x => x.Son).FirstOrDefault(); if (e != null) e.Mac = c.Mac; }
                     if (e == null) { e = new AgCihaz { Gecit = gecit, Mac = c.Mac, Ilk = z, Hal = c.Mac == gecit || c.Mac == ben ? "tanidik" : ilk ? "ilk" : "yeni" }; l.Add(e); }
-                    e.Son = z; e.Ip = c.Ip; e.Simdi = true; if (c.Ad != "") e.Ad = c.Ad; if (c.Uretici != "") e.Uretici = c.Uretici; if (c.Tur != "" && !(c.Tur.EndsWith("olabilir") && e.Tur != "")) e.Tur = c.Tur; else if (e.Tur == "") e.Tur = c.Tur;
+                    alinan.Add(e); e.Son = z; e.Ip = c.Ip; e.Simdi = true; if (c.Ad != "") e.Ad = c.Ad; if (c.Uretici != "") e.Uretici = c.Uretici; if (c.Tur != "" && !(c.Tur.EndsWith("olabilir") && e.Tur != "")) e.Tur = c.Tur; else if (e.Tur == "") e.Tur = c.Tur;
                 }
+                // adını vermediğiniz, tanımadığınız ve 30 gündür görünmeyen gizli adresler listeyi şişirmesin
+                l.RemoveAll(x => x.Gecit == gecit && x.Gizli && x.Takma == "" && x.Hal != "tanidik" && !x.Simdi && x.Son < z.AddDays(-30));
                 Yaz(l); return l.Where(x => x.Gecit == gecit).ToList();
             }
         }
@@ -162,7 +180,8 @@ namespace PCRontgeni
         {
             if (Calisiyor) return; new Thread(() =>
             {
-                try { string g = GecitMac(); if (string.IsNullOrEmpty(g) || g != Ayar.Al("agizle")) return; var once = new HashSet<string>(Oku().Where(x => x.Gecit == g).Select(x => x.Mac)); var l = Tara(s => { }).Where(x => x.Hal == "yeni" && !once.Contains(x.Mac)).ToList(); if (l.Count > 0) Nobetci.Bildir("Ağa yeni cihaz bağlandı", l[0].GorunenAd + (l[0].Uretici != "" && !l[0].GorunenAd.Contains(l[0].Uretici) ? " (" + l[0].Uretici + ")" : "") + (l.Count > 1 ? " ve " + (l.Count - 1) + " cihaz daha" : "")); } catch (Exception e) { Y.Gunluk("ağ izleme", e); }
+                // yalnız bu taramada ilk kez görülenler bildirilir
+                try { string g = GecitMac(); if (string.IsNullOrEmpty(g) || g != Ayar.Al("agizle")) return; var bas = DateTime.Now.AddMinutes(-1); var l = Tara(s => { }).Where(x => x.Hal == "yeni" && x.Ilk >= bas).ToList(); if (l.Count > 0) Nobetci.Bildir("Ağa yeni cihaz bağlandı", l[0].GorunenAd + (l[0].Uretici != "" && !l[0].GorunenAd.Contains(l[0].Uretici) ? " (" + l[0].Uretici + ")" : "") + (l.Count > 1 ? " ve " + (l.Count - 1) + " cihaz daha" : "")); } catch (Exception e) { Y.Gunluk("ağ izleme", e); }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
         }
     }
@@ -174,7 +193,7 @@ namespace PCRontgeni
         {
             var sp = new StackPanel { MaxWidth = 1500 }; var ic = new StackPanel(); var dg = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) }; var du = Arayuz.Yazi("", 13.5, "Ikincil"); du.VerticalAlignment = VerticalAlignment.Center; var liste = new StackPanel(); Button b = null;
             ic.Children.Add(Arayuz.Yazi("Modeminize bağlı cihazlar", 16, "Yazi", true)); ic.Children.Add(Arayuz.Yazi("Tarama yalnız bulunduğunuz ağa sorar, internete bir şey göndermez. Kendi ağınızda kullanın; iş yeri ağında bilgi işlem birimi taramayı uygunsuz bulabilir.", 13.5, "Ikincil"));
-            b = Arayuz.Dugme("Ağı tara", () => { b.IsEnabled = false; du.Text = "Başlıyor…"; new Thread(() => { List<AgCihaz> l = null; string h = null; try { l = AgTara.Tara(s => p.Ui(() => du.Text = s)); } catch (Exception e) { h = e.Message; } p.Ui(() => { b.IsEnabled = true; if (h != null) { du.Text = "Taranamadı: " + h; return; } sonListe = l; sonGecit = l.Count > 0 ? l[0].Gecit : ""; Ayar.Koy("agson", sonGecit); int y = l.Count(x => x.Simdi && x.Hal == "yeni"); du.Text = "Bağlı " + l.Count(x => x.Simdi) + " cihaz bulundu" + (y > 0 ? ", " + y + " tanesi yeni." : "."); Doldur(liste, l, p); }); }) { IsBackground = true }.Start(); }, "AnaDugme"); b.Margin = new Thickness(0, 0, 8, 0); dg.Children.Add(b);
+            b = Arayuz.Dugme("Ağı tara", () => { b.IsEnabled = false; du.Text = "Başlıyor…"; new Thread(() => { List<AgCihaz> l = null; string h = null; try { l = AgTara.Tara(s => p.Ui(() => du.Text = s)); } catch (Exception e) { h = e.Message; } p.Ui(() => { b.IsEnabled = true; if (h != null) { du.Text = "Taranamadı: " + h; return; } sonListe = l; sonGecit = l.Count > 0 ? l[0].Gecit : ""; Ayar.Koy("agson", sonGecit); int y = l.Count(x => x.Simdi && x.Hal == "yeni"); du.Text = "Bağlı " + l.Count(x => x.Simdi) + " cihaz bulundu" + (y > 0 ? ", " + y + " tanesi yeni." : ".") + (AgTara.SonNot != "" ? " " + AgTara.SonNot : ""); Doldur(liste, l, p); }); }) { IsBackground = true }.Start(); }, "AnaDugme"); b.Margin = new Thickness(0, 0, 8, 0); dg.Children.Add(b);
             var mo = Arayuz.Dugme("Modemin sayfasını aç", () => { var k = AgTara.Baglanti(); if (k == null) Arayuz.Bildir("Bir ağa bağlı değilsiniz."); else Y.Ac("http://" + k.Gecit + "/"); }); mo.Margin = new Thickness(0, 0, 14, 0); dg.Children.Add(mo); dg.Children.Add(du); ic.Children.Add(dg); var ku = Arayuz.Kutu(ic); ku.Margin = new Thickness(0, 0, 0, 14); sp.Children.Add(ku); sp.Children.Add(liste);
             if (sonListe == null) { sonGecit = Ayar.Al("agson"); var e = AgTara.Oku().Where(x => x.Gecit == sonGecit).ToList(); if (e.Count > 0) sonListe = e; } if (sonListe != null) { du.Text = sonListe.Any(x => x.Simdi) ? "Son tarama: " + Y.Tarih(sonListe.Max(x => x.Son)) : "Önceki taramanın listesi. Şu anki durumu görmek için tarayın."; Doldur(liste, sonListe, p); }
             sp.Children.Add(ArkaPlan.Kutu("agizle", "Yeni cihaz uyarısı", "Açarsanız bu ağ on dakikada bir taranır; listede olmayan bir cihaz bağlanınca saatin yanında bildirim çıkar. Başka bir ağa geçtiğinizde tarama yapmaz.", "Bu ağa yeni cihaz bağlanınca haber ver", () => { try { return AgTara.GecitMac(); } catch { return null; } }));

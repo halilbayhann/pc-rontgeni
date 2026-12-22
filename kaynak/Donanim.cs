@@ -22,9 +22,9 @@ namespace PCRontgeni
         public void Yenile() { var y = f(); lock (k) v = y; } // eskisi silinmeden, hazır olunca değişir
     }
 
-    class Islemci { public string Ad = "", Uretici = "", Soket = "", Tanim = "", Kimlik = ""; public int Cekirdek, Is, Adet = 1; public double Mhz, L2, L3; public bool? Sanal; public int Mimari; }
-    class RamModul { public string Yuva = "", Tur = "", Uretici = "", Parca = "", Seri = "", Bicim = ""; public double Boyut, Hiz, AyarliHiz, Volt; }
-    class RamBilgi { public List<RamModul> L = new List<RamModul>(); public int Yuva; public double EnCok, Toplam; public bool Ecc; }
+    class Islemci { public string Ad = "", Uretici = "", Soket = "", Tanim = "", Kimlik = ""; public int Cekirdek, Is, Adet = 1; public double Mhz, L2, L3; public bool? Sanal; public int Mimari, Genislik; }   // Genislik: işlemcinin kendi bit genişliği (32 bit Windows'ta da 64 çıkar)
+    class RamModul { public string Yuva = "", Tur = "", Uretici = "", Parca = "", Seri = "", Bicim = ""; public double Boyut, Hiz, AyarliHiz, Volt; public bool Lehimli; }
+    class RamBilgi { public List<RamModul> L = new List<RamModul>(); public int Yuva; public double EnCok, Toplam; public bool Ecc; public bool Lehimli { get { return L.Count > 0 && L.All(x => x.Lehimli); } } }
     class Gpu { public string Ad = "", Surucu = "", Cip = "", Uretici = ""; public double Vram; public DateTime? Tarih; public int W, H, Hz; public bool Dahili; }
     class Ekran { public string Ad = "", Marka = "", Seri = "", Id = "", Baglanti = ""; public int Yil, Hafta, W, H; public double Inc; public bool Var; public DateTime? Ilk, SonTakma, SonCikarma; public bool Dahili; }
     class WifiBilgi { public string Ad = "", Bssid = "", Standart = "", Guvenlik = ""; public int Sinyal, Kanal; public double Alma, Verme; }
@@ -62,7 +62,7 @@ namespace PCRontgeni
                 var a = w[0]; r.Adet = w.Count;
                 r.Ad = Regex.Replace(a.S("Name"), @"\s+", " "); r.Uretici = a.S("Manufacturer").Replace("GenuineIntel", "Intel").Replace("AuthenticAMD", "AMD"); r.Soket = a.S("SocketDesignation"); r.Tanim = a.S("Description"); r.Kimlik = a.S("ProcessorId");
                 r.Cekirdek = (int)w.Sum(x => x.N("NumberOfCores")); r.Is = (int)w.Sum(x => x.N("NumberOfLogicalProcessors")); r.Mhz = a.N("MaxClockSpeed"); r.L2 = a.N("L2CacheSize") * 1024; r.L3 = a.N("L3CacheSize") * 1024;
-                r.Mimari = (int)a.N("Architecture"); if (a.O("VirtualizationFirmwareEnabled") != null) r.Sanal = a.B("VirtualizationFirmwareEnabled");
+                r.Mimari = (int)a.N("Architecture"); r.Genislik = (int)a.N("DataWidth"); if (a.O("VirtualizationFirmwareEnabled") != null) r.Sanal = a.B("VirtualizationFirmwareEnabled");
             }
             if (r.Ad == "") r.Ad = Regex.Replace(Y.RegS(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString"), @"\s+", " ");
             if (r.Mhz <= 0) r.Mhz = Y.RegL(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "~MHz");
@@ -92,7 +92,7 @@ namespace PCRontgeni
             k.Ekle("Model", c.Ad).Ekle("Çekirdek / iş parçacığı", c.Cekirdek > 0 ? c.Cekirdek + " / " + c.Is : c.Is.ToString()).Ekle("Temel hız", c.Mhz > 0 ? (c.Mhz / 1000).ToString("0.00", Y.TR) + " GHz" : "");
             if (c.Adet > 1) k.Ekle("İşlemci sayısı", c.Adet);
             int nesil = IntelNesil(c.Ad); if (nesil > 0) k.Ekle("Nesil", "Intel " + nesil + ". nesil");
-            k.Ekle("L2 önbellek", c.L2 > 0 ? Y.Boyut(c.L2) : "").Ekle("L3 önbellek", c.L3 > 0 ? Y.Boyut(c.L3) : "").Ekle("Soket", c.Soket).Ekle("Mimari", c.Mimari >= 0 && c.Mimari < mim.Length ? mim[c.Mimari] : "").Ekle("Aile / model", c.Tanim);
+            k.Ekle("L2 önbellek", c.L2 > 0 ? Y.Boyut(c.L2) : "").Ekle("L3 önbellek", c.L3 > 0 ? Y.Boyut(c.L3) : "").Ekle("Soket", c.Soket).Ekle("Mimari", c.Mimari == 0 && c.Genislik == 64 ? "x64 (64 bit); Windows 32 bit kurulu" : c.Mimari >= 0 && c.Mimari < mim.Length ? mim[c.Mimari] : "").Ekle("Aile / model", c.Tanim);
             if (c.Sanal.HasValue) { var hv = Y.Wmi("SELECT HypervisorPresent FROM Win32_ComputerSystem").FirstOrDefault(); k.Ekle("Sanallaştırma", c.Sanal.Value ? "BIOS'ta açık" : hv != null && hv.B("HypervisorPresent") ? "Açık, Windows kullanıyor (Hyper-V)" : "BIOS'ta kapalı"); }
             k.Ekle("İşlemci kimliği", c.Kimlik, Durum.Yok, true);
             l.Add(k);
@@ -124,7 +124,8 @@ namespace PCRontgeni
                 string[] bic = { "", "", "", "", "", "", "", "SIMM", "DIMM", "", "", "", "SODIMM" }; int f = (int)w.N("FormFactor");
                 var m = new RamModul { Boyut = w.N("Capacity"), Yuva = (w.S("DeviceLocator") + (w.S("BankLabel") != "" && w.S("BankLabel") != w.S("DeviceLocator") ? " / " + w.S("BankLabel") : "")).Trim(), Parca = w.S("PartNumber"), Seri = w.S("SerialNumber"), Hiz = w.N("Speed"), AyarliHiz = w.N("ConfiguredClockSpeed"), Volt = w.N("ConfiguredVoltage") / 1000.0 };
                 m.Tur = RamTur((int)w.N("SMBIOSMemoryType"), RamTur((int)w.N("MemoryType"), "")); m.Bicim = f < bic.Length ? bic[f] : ""; m.Uretici = RamUretici(w.S("Manufacturer"), m.Parca);
-                if (m.Bicim == "" && (m.Tur.StartsWith("LPDDR"))) m.Bicim = "Anakarta lehimli";
+                // LPDDR her zaman lehimlidir; bazı üreticiler yuva adına da yazar
+                m.Lehimli = m.Tur.StartsWith("LPDDR") || Regex.IsMatch(m.Yuva, @"on\s?board|soldered|lehim", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); if (m.Bicim == "" && m.Lehimli) m.Bicim = "Anakarta lehimli";
                 if (w.N("TotalWidth") > w.N("DataWidth") && w.N("DataWidth") > 0) r.Ecc = true;
                 r.L.Add(m);
             }
@@ -133,7 +134,7 @@ namespace PCRontgeni
                 if (w.N("Use") != 3 && w.N("Use") != 0) continue;
                 r.Yuva += (int)w.N("MemoryDevices"); double e = w.N("MaxCapacityEx"); if (e <= 0) e = w.N("MaxCapacity"); r.EnCok += e * 1024;
             }
-            if (r.Yuva < r.L.Count) r.Yuva = r.L.Count;
+            if (r.Yuva < r.L.Count || r.Lehimli) r.Yuva = r.L.Count;     // lehimli bellekte "boş yuva" yoktur, anakart ne derse desin
             r.Toplam = r.L.Sum(x => x.Boyut);
             if (r.Toplam <= 0) { var m = new Win32.MEMORYSTATUSEX(); if (Win32.GlobalMemoryStatusEx(m)) r.Toplam = m.TopFiz; }
             return r;
@@ -144,7 +145,7 @@ namespace PCRontgeni
             var k = new Kart("Bellek özeti"); double kul = m.TopFiz - m.BosFiz;
             k.Olcu(m.TopFiz > 0 ? kul / m.TopFiz : 0, Y.Boyut(kul) + " kullanılıyor, " + Y.Boyut(m.BosFiz) + " boş", m.Yuk >= 90 ? Durum.Kotu : m.Yuk >= 80 ? Durum.Uyari : Durum.Bilgi);
             k.Ekle("Takılı toplam", Y.Boyut(r.Toplam)).Ekle("Windows'un kullandığı", Y.Boyut(m.TopFiz));
-            k.Ekle("Yuva", r.Yuva > 0 ? r.L.Count + " dolu, " + Math.Max(0, r.Yuva - r.L.Count) + " boş (toplam " + r.Yuva + ")" : "");
+            k.Ekle("Yuva", r.Lehimli ? "Bellek anakarta lehimli; eklenemez, değiştirilemez" : r.Yuva > 0 ? r.L.Count + " dolu, " + Math.Max(0, r.Yuva - r.L.Count) + " boş (toplam " + r.Yuva + ")" : "");
             if (r.EnCok > 0) k.Ekle("Anakartın bildirdiği üst sınır", Y.Boyut(r.EnCok));
             k.Ekle("Çalışma düzeni", r.L.Count >= 2 ? "Birden çok modül (çift kanal olabilir)" : r.L.Count == 1 ? "Tek modül (tek kanal)" : "").Ekle("Hata düzeltme (ECC)", r.L.Count > 0 ? (r.Ecc ? "Var" : "Yok") : "");
             double sayfaTop = (double)m.TopSayfa - m.TopFiz; if (sayfaTop > 0) k.Ekle("Disk belleği (pagefile)", Y.Boyut(sayfaTop));
@@ -159,7 +160,7 @@ namespace PCRontgeni
                 l.Add(a);
             }
             for (int b = r.L.Count; b < r.Yuva && b < 8; b++) l.Add(new Kart("Boş yuva", "Buraya modül eklenebilir") { });
-            if (r.Yuva > r.L.Count && r.L.Count > 0)
+            if (r.Yuva > r.L.Count && r.L.Count > 0 && !r.L.Any(x => x.Lehimli))
             {
                 var x = r.L[0];
                 l.Add(new Not { Metin = "Bellek eklemek isterseniz aynı türden alın: " + (x.Tur + " " + x.Bicim).Trim() + ", " + x.Hiz.ToString("0") + " MT/s" + (x.Volt > 0 ? ", " + x.Volt.ToString("0.0#", Y.TR) + " V" : "") + ". Boş görünen yuva bazı dizüstülerde anakartta lehimli olmayabilir; kapağı açmadan önce model sayfasından doğrulayın." });
@@ -182,7 +183,8 @@ namespace PCRontgeni
             {
                 var g = new Gpu { Ad = w.S("Name"), Surucu = w.S("DriverVersion"), Tarih = w.T("DriverDate"), Cip = w.S("VideoProcessor"), Uretici = w.S("AdapterCompatibility"), W = (int)w.N("CurrentHorizontalResolution"), H = (int)w.N("CurrentVerticalResolution"), Hz = (int)w.N("CurrentRefreshRate") };
                 double v; g.Vram = vram.TryGetValue(g.Ad, out v) ? v : w.N("AdapterRAM");
-                g.Dahili = Regex.IsMatch(g.Ad, @"Intel.*(HD|UHD|Iris|Graphics)|Radeon\(TM\) (Graphics|Vega)|Radeon Graphics", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) && !Regex.IsMatch(g.Ad, @"Arc.*[AB]\d{3}");
+                // Radeon 680M / 780M / 890M / 8060S gibi işlemci içi birimler "RX" taşımaz; harici mobil kartlar "RX 6650M" biçimindedir
+                g.Dahili = Regex.IsMatch(g.Ad, @"Intel.*(HD|UHD|Iris|Graphics)|Radeon\(TM\) (Graphics|Vega)|Radeon Graphics|Radeon(\(TM\))?\s+\d{3,4}[MS]\b|Adreno", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) && !Regex.IsMatch(g.Ad, @"Arc.*[AB]\d{3}");
                 l.Add(g);
             }
             return l;
@@ -280,7 +282,7 @@ namespace PCRontgeni
                 var k = new Kart(d.Model != "" ? d.Model : "Disk " + d.No, "Disk " + d.No + ", " + d.Tur);
                 if (d.Omur.HasValue) k.Olcu(d.Omur.Value / 100.0, "Kalan ömür yaklaşık %" + d.Omur, d.Omur < 15 ? Durum.Kotu : d.Omur < 35 ? Durum.Uyari : Durum.Iyi);
                 k.Ekle("Boyut", d.Boyut > 0 ? Y.SatisBoyut(d.Boyut) + " (Windows'ta " + Y.Boyut(d.Boyut) + ")" : "").Ekle("Sağlık", d.D == Durum.Kotu ? "Sorunlu" : d.D == Durum.Uyari ? "Dikkat" : d.Saglik != "" ? d.Saglik : d.D == Durum.Iyi ? "Sağlam" : "", d.D == Durum.Yok && d.Saglik == "Sağlam" ? Durum.Iyi : d.D);
-                k.Ekle("Sıcaklık", d.Sicaklik.HasValue ? d.Sicaklik + " °C" : "", d.Sicaklik > 60 ? Durum.Uyari : Durum.Yok).Ekle("Bağlantı", d.Veriyolu).Ekle("Dönüş hızı", d.Devir.HasValue ? d.Devir.Value.ToString("N0", Y.TR) + " devir/dk" : "");
+                k.Ekle("Sıcaklık", d.Sicaklik.HasValue ? d.Sicaklik + " °C" + (d.UyariIsi.HasValue ? " (diskin kendi uyarı sınırı " + d.UyariIsi + " °C)" : "") : "", d.Sicaklik >= d.IsiSiniri ? Durum.Uyari : Durum.Yok).Ekle("Bağlantı", d.Veriyolu).Ekle("Dönüş hızı", d.Devir.HasValue ? d.Devir.Value.ToString("N0", Y.TR) + " devir/dk" : "");
                 if (d.SmartOkundu && !d.Omur.HasValue && d.Tur.Contains("SSD")) k.Ekle("Kalan ömür", "Bu disk bildirmiyor");
                 if (d.Saat.HasValue) k.Ekle("Toplam çalışma", d.Saat.Value.ToString("N0", Y.TR) + " saat (" + Y.Sure(TimeSpan.FromHours(d.Saat.Value)) + ")");
                 if (d.Acilis.HasValue) k.Ekle("Açılış sayısı", d.Acilis.Value.ToString("N0", Y.TR));
@@ -289,7 +291,7 @@ namespace PCRontgeni
                 k.Ekle("Bölümleme", d.Bolumleme); if (d.Trim.HasValue && d.Tur.Contains("SSD")) k.Ekle("TRIM desteği", d.Trim.Value);
                 k.Ekle("Sürücüler", string.Join(", ", d.Birimler.Select(x => x.Harf).ToArray())).Ekle("Bellenim", d.Surum).Ekle("Seri numarası", d.Seri, Durum.Yok, true);
                 foreach (var u in d.Uyarilar) k.Ekle("Uyarı", u, d.D == Durum.Kotu ? Durum.Kotu : Durum.Uyari);
-                l.Add(k);
+                l.Add(k); l.AddRange(DiskGecmisi.Icerik(d));
             }
             foreach (var b in Diskler.Birimler().Where(x => x.Boyut > 0))
             {
@@ -336,6 +338,7 @@ namespace PCRontgeni
             foreach (var p in b.L)
             {
                 var k = new Kart(b.L.Count > 1 ? "Batarya " + i++ : "Batarya", (p.Uretici + " " + p.Ad).Trim()); double s = p.Saglik; string br = p.Goreli ? "" : " mWh";
+                if (p.Goreli) k.Ekle("Sağlık", "Hesaplanamıyor: bu batarya kapasiteyi mWh değil göreli birimle bildiriyor");
                 if (s >= 0) k.Olcu(s, "Sağlık %" + (s * 100).ToString("0") + " (aşınma %" + ((1 - s) * 100).ToString("0") + ")", s < 0.5 ? Durum.Kotu : s < 0.7 ? Durum.Uyari : Durum.Iyi);
                 if (b.Yuzde >= 0) k.Ekle("Doluluk", "%" + b.Yuzde);
                 k.Ekle("Durum", b.Sarjda ? "Şarj oluyor" : b.Prizde ? "Prizde, şarj olmuyor" : "Pilden çalışıyor");
@@ -426,7 +429,7 @@ namespace PCRontgeni
             var l = new List<object>(); var w = Wifi();
             if (w != null && w.Ad != "")
             {
-                var k = new Kart("Wi-Fi bağlantısı", w.Ad).Olcu(w.Sinyal / 100.0, "Sinyal %" + w.Sinyal, w.Sinyal < 35 ? Durum.Kotu : w.Sinyal < 60 ? Durum.Uyari : Durum.Iyi);
+                var k = new Kart("Wi-Fi bağlantısı", w.Standart).Olcu(w.Sinyal / 100.0, "Sinyal %" + w.Sinyal, w.Sinyal < 35 ? Durum.Kotu : w.Sinyal < 60 ? Durum.Uyari : Durum.Iyi);
                 k.Ekle("Ağ adı", w.Ad, Durum.Yok, true).Ekle("Standart", w.Standart).Ekle("Kanal", w.Kanal > 0 ? w.Kanal + (w.Kanal <= 14 ? " (2,4 GHz)" : " (5 / 6 GHz)") : "").Ekle("Bağlantı hızı", w.Alma.ToString("0", Y.TR) + " / " + w.Verme.ToString("0", Y.TR) + " Mbps (indirme / yükleme)").Ekle("Güvenlik", w.Guvenlik, w.Guvenlik.StartsWith("Açık") || w.Guvenlik.StartsWith("WEP") ? Durum.Uyari : Durum.Yok).Ekle("Modem adresi (BSSID)", w.Bssid, Durum.Yok, true);
                 l.Add(k);
             }
@@ -460,7 +463,7 @@ namespace PCRontgeni
             ek("Ses donanımı", x => x.Sinif == "MEDIA"); ek("Hoparlör ve mikrofonlar", x => x.Sinif == "AudioEndpoint"); ek("Kamera", x => x.Sinif == "Camera" || x.Sinif == "Image"); ek("Klavyeler", x => x.Sinif == "Keyboard"); ek("Fare ve touchpad", x => x.Sinif == "Mouse");
             ek("Bluetooth", x => x.Sinif == "Bluetooth" && (x.Id.StartsWith("USB") || x.Id.StartsWith("BTHENUM\\DEV") || x.Id.StartsWith("BTHLE\\DEV"))); ek("CD/DVD ve kart okuyucu", x => x.Sinif == "CDROM" || x.Sinif == "MTD" || x.Sinif == "SmartCardReader"); ek("Parmak izi / yüz tanıma", x => x.Sinif == "Biometric");
             var yz = Y.Wmi("SELECT Name,DriverName,PortName,Default,WorkOffline,Network FROM Win32_Printer");
-            if (yz.Count > 0) { var t = new Tablo("Yazıcılar", "Yazıcı", "Sürücü", "Bağlantı noktası", "Durum").Genislik(3, 3, 2, 1.5); foreach (var w in yz) t.Ekle(w.S("Name"), w.S("DriverName"), w.S("PortName").Length > 40 ? "" : w.S("PortName"), w.B("WorkOffline") ? "Çevrimdışı" : w.B("Default") ? "Varsayılan" : ""); l.Add(t); }
+            if (yz.Count > 0) { var t = new Tablo("Yazıcılar", "Yazıcı", "Sürücü", "Bağlantı noktası", "Durum").Genislik(3, 3, 2, 1.5); Func<string, bool> ozel = s => Regex.IsMatch(s, @"^\\\\|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|://|^IP_", RegexOptions.CultureInvariant); foreach (var w in yz) { string ad = w.S("Name"), port = w.S("PortName").Length > 40 ? "" : w.S("PortName"); t.Ekle(ozel(ad) ? Hucre.Gizli(ad) : (object)ad, w.S("DriverName"), ozel(port) ? Hucre.Gizli(port) : (object)port, w.B("WorkOffline") ? "Çevrimdışı" : w.B("Default") ? "Varsayılan" : ""); } l.Add(t); }
             return l;
         }
 
@@ -481,7 +484,7 @@ namespace PCRontgeni
         {
             eksik = new List<string>(); var c = Veri.Cpu.D;
             if (TpmSurum() != 20) eksik.Add("TPM 2.0 bulunamadı"); if (Firmware().StartsWith("Eski")) eksik.Add("UEFI yerine eski BIOS kullanılıyor"); if (Y.Reg(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled") == null) eksik.Add("Güvenli önyükleme desteği görünmüyor");
-            if (Veri.Ram.D.Toplam < 3.9 * 1073741824.0) eksik.Add("Bellek 4 GB'tan az"); if (c.Cekirdek == 1) eksik.Add("İşlemci tek çekirdekli"); if (!Environment.Is64BitOperatingSystem && c.Mimari != 9) eksik.Add("İşlemci 64 bit değil");
+            if (Veri.Ram.D.Toplam < 3.9 * 1073741824.0) eksik.Add("Bellek 4 GB'tan az"); if (c.Cekirdek == 1) eksik.Add("İşlemci tek çekirdekli"); if (!Environment.Is64BitOperatingSystem && c.Mimari != 9 && c.Mimari != 12 && c.Genislik != 64) eksik.Add("İşlemci 64 bit değil");
             int n = IntelNesil(c.Ad); if (n > 0 && n < 8) eksik.Add("İşlemci Intel " + n + ". nesil (8. nesil ve üstü destekleniyor)");
             var m = Regex.Match(c.Ad, @"Ryzen\s+\w+\s+(?:PRO\s+)?(\d)\d{3}"); if (m.Success && m.Groups[1].Value == "1") eksik.Add("Ryzen 1000 serisi destek listesinde değil");
             if (Regex.IsMatch(c.Ad, @"Core\(TM\)2|Pentium\(R\) (Dual|4)|Athlon|Phenom|\bFX\b|A\d{1,2}-\d{4}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) eksik.Add("İşlemci destek listesinden eski");

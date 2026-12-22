@@ -264,11 +264,14 @@ namespace PCRontgeni
             foreach (var x in p) t.Ekle(x.Ad, x.Surum, x.Yayinci, Hucre.Gun(x.Tarih), Hucre.Boyut(x.Boyut), x.Kapsam);
             return new List<object> { new Not { Metin = "Program kaldırmak için Windows'un kendi ekranını kullanın.", Dugme = "Programlar ve Özellikler", Eylem = "ac:appwiz.cpl" }, t };
         }
-        public class Baslangic { public string Ad, Komut, Yer, Alt, Anahtar, Exe; public bool Acik = true, Kul; }
+        // Kopyalar: aynı ad ve komutla başka yerde de kayıtlı olanlar (örn. hem bu kullanıcıda hem herkeste); birlikte açılıp kapanır
+        public class Baslangic { public string Ad, Komut, Yer, Alt, Anahtar, Exe; public bool Acik = true, Kul; public List<Baslangic> Kopyalar = new List<Baslangic>(); }
+        // StartupApproved kaydı Windows 8 ile geldi; Windows 7 onu okumaz
+        public static bool BaslangicDegisebilir { get { return Y.Yapi >= 9200; } }
         const string ONAY = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
         // Görev Yöneticisi'nin kullandığı kayıt: ilk bayt çiftse açık, tekse kapalı; ardından kapatılma zamanı
         public static byte[] OnayBayt(byte[] eski, bool ac) { var b = new byte[12]; b[0] = (byte)((eski != null && eski.Length > 0 ? eski[0] & 0xFE : 2) | (ac ? 0 : 1)); if (!ac) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(b, 4); return b; }
-        public static void BaslangicAyarla(Baslangic x, bool ac) { using (var k = Y.Kok(x.Kul ? RegistryHive.CurrentUser : RegistryHive.LocalMachine)) using (var r = k.CreateSubKey(ONAY + x.Alt)) r.SetValue(x.Anahtar, OnayBayt(r.GetValue(x.Anahtar) as byte[], ac), RegistryValueKind.Binary); }
+        public static void BaslangicAyarla(Baslangic x, bool ac) { foreach (var y in new[] { x }.Concat(x.Kopyalar)) { using (var k = Y.Kok(y.Kul ? RegistryHive.CurrentUser : RegistryHive.LocalMachine)) using (var r = k.CreateSubKey(ONAY + y.Alt)) r.SetValue(y.Anahtar, OnayBayt(r.GetValue(y.Anahtar) as byte[], ac), RegistryValueKind.Binary); y.Acik = ac; } }
         // Başlangıç klasöründeki kısayolun gösterdiği program
         public static string KisayolHedefi(string lnk) { try { dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")); return (string)sh.CreateShortcut(lnk).TargetPath ?? ""; } catch { return ""; } }
         public static string ExeBul(string komut) { var m = Regex.Match(Environment.ExpandEnvironmentVariables(komut ?? ""), "^\\s*\"([^\"]+)\"|^\\s*(.+?\\.exe)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value; }
@@ -279,14 +282,14 @@ namespace PCRontgeni
             Action<RegistryHive, string, string, string> oku = (h, yol, alt, yer) => { try { using (var k = Y.Kok(h)) using (var r = k.OpenSubKey(yol)) if (r != null) foreach (string a in r.GetValueNames()) if (a != "") l.Add(new Baslangic { Ad = a, Komut = Convert.ToString(r.GetValue(a)), Yer = yer, Alt = alt, Anahtar = a, Kul = h == RegistryHive.CurrentUser, Acik = Onay(alt, a, h == RegistryHive.CurrentUser) }); } catch (Exception e) { Y.Gunluk("başlangıç", e); } };
             oku(RegistryHive.CurrentUser, run, "Run", "Bu kullanıcı"); oku(RegistryHive.LocalMachine, run, "Run", "Herkes"); oku(RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Run32", "Herkes (32 bit)");
             foreach (var s in new[] { Tuple.Create(Environment.SpecialFolder.Startup, true), Tuple.Create(Environment.SpecialFolder.CommonStartup, false) }) try { string d = Environment.GetFolderPath(s.Item1); if (Directory.Exists(d)) foreach (string f in Directory.GetFiles(d)) if (!f.EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase)) l.Add(new Baslangic { Ad = Path.GetFileNameWithoutExtension(f), Komut = f, Yer = "Başlangıç klasörü", Alt = "StartupFolder", Anahtar = Path.GetFileName(f), Kul = s.Item2, Acik = Onay("StartupFolder", Path.GetFileName(f), s.Item2) }); } catch { }
-            return l.GroupBy(x => x.Ad + x.Komut).Select(g => g.First()).OrderByDescending(x => x.Acik).ThenBy(x => x.Ad).ToList();
+            return l.GroupBy(x => x.Ad + "\n" + x.Komut, StringComparer.OrdinalIgnoreCase).Select(g => { var f = g.First(); f.Kopyalar = g.Skip(1).ToList(); if (f.Kopyalar.Count > 0) { f.Acik = g.Any(x => x.Acik); f.Kul = g.All(x => x.Kul); f.Yer = string.Join(" + ", g.Select(x => x.Yer).Distinct().ToArray()); } return f; }).OrderByDescending(x => x.Acik).ThenBy(x => x.Ad).ToList();
         }
         public static List<object> BaslangicBolum()
         {
             var l = new List<object>(); var b = Baslangiclar(); l.Add(new Not { Metin = "Açılışı hızlandırmak için gereksizleri Hızlandır sayfasından kapatabilirsiniz.", Dugme = "Hızlandır", Eylem = "bolum:hizlandir" });
             var t = new Tablo("Windows ile açılan programlar", "Ad", "Durum", "Kapsam", "Komut").Genislik(2, 0.9, 1.4, 6); foreach (var x in b) t.Ekle(x.Ad, Hucre.Dr(x.Acik ? "Açık" : "Kapalı", x.Acik ? Durum.Iyi : Durum.Yok), x.Yer, Hucre.Gizli(x.Komut)); l.Add(t);
             string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows).ToLowerInvariant(); var h = new Tablo("Microsoft dışı hizmetler", "Hizmet", "Durum", "Başlatma", "Dosya") { Aciklama = "Arka planda çalışan, Windows klasörü dışından gelen hizmetler." }.Genislik(3, 1, 1.2, 5);
-            foreach (var w in Y.Wmi("SELECT DisplayName,State,StartMode,PathName FROM Win32_Service").Where(x => x.S("PathName") != "" && !x.S("PathName").ToLowerInvariant().Trim('"').StartsWith(win) && !MicrosoftMu(x.S("PathName"))).OrderBy(x => x.S("DisplayName"))) { string m = w.S("StartMode"); h.Ekle(w.S("DisplayName"), w.S("State") == "Running" ? Hucre.Dr("Çalışıyor", Durum.Iyi) : new Hucre { M = "Durmuş" }, m == "Auto" ? "Otomatik" : m == "Manual" ? "Elle" : m == "Disabled" ? "Kapalı" : m, w.S("PathName")); } l.Add(h);
+            foreach (var w in Y.Wmi("SELECT DisplayName,State,StartMode,PathName FROM Win32_Service").Where(x => x.S("PathName") != "" && !x.S("PathName").ToLowerInvariant().Trim('"').StartsWith(win) && !MicrosoftMu(x.S("PathName"))).OrderBy(x => x.S("DisplayName"))) { string m = w.S("StartMode"); h.Ekle(w.S("DisplayName"), w.S("State") == "Running" ? Hucre.Dr("Çalışıyor", Durum.Iyi) : new Hucre { M = "Durmuş" }, m == "Auto" ? "Otomatik" : m == "Manual" ? "Elle" : m == "Disabled" ? "Kapalı" : m, Hucre.Gizli(w.S("PathName"))); } l.Add(h);
             return l;
         }
         static bool MicrosoftMu(string komut)
@@ -335,7 +338,8 @@ namespace PCRontgeni
         public static List<object> KullanimBolum()
         {
             var l = new List<object>();
-            if (!Y.Yonetici && !Srum.DenemeVar) l.Add(new Not { Metin = "Hangi programın kaç saat kullanıldığı ve ne kadar internet harcadığı Windows'un korumalı veritabanında durur; okumak için yönetici izni gerekiyor.", Dugme = "Yönetici olarak aç", Eylem = "yonetici" });
+            if (Y.Yapi > 0 && Y.Yapi < 9200 && !Srum.DenemeVar) l.Add(new Not { Metin = "Bu Windows sürümü programların kullanım süresini ve internet harcamasını kaydetmiyor; bu kayıt Windows 8 ile geldi. Aşağıda yalnız Başlat menüsü sayaçları var." });
+            else if (!Y.Yonetici && !Srum.DenemeVar) l.Add(new Not { Metin = "Hangi programın kaç saat kullanıldığı ve ne kadar internet harcadığı Windows'un korumalı veritabanında durur; okumak için yönetici izni gerekiyor. Okurken veritabanının geçici bir kopyası alınır ve iş bitince silinir; bu bir iki dakika sürebilir.", Dugme = "Yönetici olarak aç", Eylem = "yonetici" });
             else
             {
                 try { l.AddRange(Srum.Tablolar()); } catch (Exception e) { Y.Gunluk("SRUM", e); l.Add(new Not { Metin = "Windows kaynak kullanım veritabanı okunamadı: " + e.Message, D = Durum.Uyari }); }

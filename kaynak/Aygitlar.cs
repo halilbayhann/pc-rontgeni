@@ -294,7 +294,8 @@ namespace PCRontgeni
 
     static class Olay
     {
-        public static List<OlayKaydi> Oku(string gunluk, string xpath, int enCok = 20000)
+        // hata verilirse okuma hatası günlüğe yazılmaz, ona bildirilir (izin gerektiren günlükler için)
+        public static List<OlayKaydi> Oku(string gunluk, string xpath, int enCok = 20000, Action<Exception> hata = null)
         {
             var l = new List<OlayKaydi>();
             try
@@ -312,7 +313,7 @@ namespace PCRontgeni
                         }
                 }
             }
-            catch (Exception ex) { Y.Gunluk("günlük " + gunluk, ex); }
+            catch (Exception ex) { if (hata != null) hata(ex); else Y.Gunluk("günlük " + gunluk, ex); }
             return l;
         }
         static readonly Regex rxVeri = new Regex(@"<Data(?: Name=(?:'([^']*)'|""([^""]*)""))?\s*(?:/>|>([^<]*)</Data>)", RegexOptions.Compiled);

@@ -24,14 +24,21 @@ namespace PCRontgeni
         protected TestPencere(string ad, string aciklama, double en)
         {
             Title = ad; Width = en; SizeToContent = SizeToContent.Height; FontFamily = new FontFamily("Segoe UI"); FontSize = 14; UseLayoutRounding = true; ShowInTaskbar = false; WindowStartupLocation = WindowStartupLocation.CenterOwner; ResizeMode = ResizeMode.CanMinimize; MaxHeight = SystemParameters.WorkArea.Height; TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-            Arayuz.Rk(this, BackgroundProperty, "Zemin"); Arayuz.Rk(this, ForegroundProperty, "Yazi"); Ic.Children.Add(new TextBlock { Text = ad, FontFamily = Arayuz.Baslik, FontSize = 21, FontWeight = FontWeights.SemiBold }); if (aciklama != "") Ic.Children.Add(Arayuz.Yazi(aciklama, 14, "Ikincil", false, new Thickness(0, 2, 0, 14))); Content = new ScrollViewer { Content = Ic, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Closed += (s, e) => Kapandi = true;
+            Arayuz.Rk(this, BackgroundProperty, "Zemin"); Arayuz.Rk(this, ForegroundProperty, "Yazi"); Ic.Children.Add(new TextBlock { Text = ad, FontFamily = Arayuz.Baslik, FontSize = 21, FontWeight = FontWeights.SemiBold }); if (aciklama != "") Ic.Children.Add(Arayuz.Yazi(aciklama, 14, "Ikincil", false, new Thickness(0, 2, 0, 14))); Content = new ScrollViewer { Content = Ic, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }; Closed += (s, e) => Kapandi = true; SourceInitialized += (s, e) => Arayuz.BaslikRengi(this);
+            // ana penceredeki yazı boyutu burada da geçerli
+            Ic.LayoutTransform = Arayuz.Olcek; Action ol = () => { Width = Math.Min(en * Arayuz.Olcek.ScaleX, SystemParameters.WorkArea.Width); Arayuz.OlcekYazi(this); }; ol(); Arayuz.OlcekDegisti += ol; Action tb = () => Arayuz.BaslikRengi(this); Arayuz.TemaDegisti += tb; Closed += (s, e) => { Arayuz.OlcekDegisti -= ol; Arayuz.TemaDegisti -= tb; };
         }
         public void Goster(Window sahip) { Owner = sahip; Icon = sahip.Icon; Show(); }
+        // Aynı testten ikinci pencere açılmasın (klavye testinde ikisi birbirinin tuşlarını keser); açıksa öne gelir
+        static readonly Dictionary<Type, TestPencere> acik = new Dictionary<Type, TestPencere>();
+        public static void Tek<T>(Window sahip) where T : TestPencere, new() { TestPencere w; if (acik.TryGetValue(typeof(T), out w) && !w.Kapandi) { if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal; w.Activate(); return; } w = new T(); acik[typeof(T)] = w; w.Goster(sahip); }
         protected void Ui(Action a) { Dispatcher.BeginInvoke(a, DispatcherPriority.Background); }
         protected void Arka(Action a, Action<string> bitti) { new Thread(() => { string h = null; try { a(); } catch (Exception e) { h = e.Message; } Ui(() => { if (!Kapandi) bitti(h); }); }) { IsBackground = true }.Start(); }
         protected static StackPanel Sonuc(string ad, out TextBlock deger, string alt = null) { var s = new StackPanel { Margin = new Thickness(0, 0, 26, 10), MinWidth = 120 }; s.Children.Add(Arayuz.Yazi(ad, 13, "Ikincil")); deger = new TextBlock { Text = "–", FontFamily = Arayuz.Baslik, FontSize = 22, FontWeight = FontWeights.SemiBold }; s.Children.Add(deger); if (alt != null) s.Children.Add(Arayuz.Yazi(alt, 12.5, "Ikincil")); return s; }
         // ölçüm geçmişi
-        static string OlcumDosya { get { return Path.Combine(Y.VeriKlasoru, "olcumler.tsv"); } }
+        protected static string OlcumDosya { get { return Path.Combine(Y.VeriKlasoru, "olcumler.tsv"); } }
+        // en yeniden eskiye; her satır: tarih, tür, değerler…
+        protected static List<string[]> OlcumOku(string tur) { var l = new List<string[]>(); try { if (File.Exists(OlcumDosya)) foreach (string s in File.ReadAllLines(OlcumDosya).Reverse()) { var p = s.Split('\t'); if (p.Length >= 3 && p[1] == tur) l.Add(p); } } catch { } return l; }
         protected static void OlcumYaz(string tur, params string[] d) { try { File.AppendAllText(OlcumDosya, DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "\t" + tur + "\t" + string.Join("\t", d) + "\r\n", Encoding.UTF8); } catch (Exception e) { Y.Gunluk("ölçüm", e); } }
         protected static Tablo OlcumTablo(string tur, double[] en, params string[] kolon)
         {
@@ -71,7 +78,7 @@ namespace PCRontgeni
         void Say() { sayi.Text = tuslar.Values.Count(t => t.Basim > 0) + " / " + tuslar.Count + " tuş çalıştı"; }
         string KlavyeAdi(IntPtr h)
         {
-            string s; if (adlar.TryGetValue(h, out s)) return s; if (h == IntPtr.Zero) return adlar[h] = "bir program gönderdi"; uint n = 512; var sb = new StringBuilder(512); GetRawInputDeviceInfo(h, 0x20000007, sb, ref n); string y = sb.ToString(); s = "bilinmeyen klavye"; if (y.Length > 4) { string id = y.Substring(4); int i = id.LastIndexOf("#{"); if (i > 0) id = id.Substring(0, i); id = id.Replace('#', '\\'); if (id.StartsWith("ACPI", StringComparison.OrdinalIgnoreCase)) s = "dahili klavye"; else { var l = Veri.Aygit.Hazir; var a = l == null ? null : l.FirstOrDefault(q => q.Id.Equals(id, StringComparison.OrdinalIgnoreCase)); var m = System.Text.RegularExpressions.Regex.Match(id, "VID_([0-9A-F]{4}).*?PID_([0-9A-F]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase); s = (a != null ? a.Ad : "USB/Bluetooth klavye") + (m.Success ? " (" + m.Groups[1].Value + ":" + m.Groups[2].Value + ")" : ""); } } return adlar[h] = s;
+            string s; if (adlar.TryGetValue(h, out s)) return s; if (h == IntPtr.Zero) return adlar[h] = "bir program gönderdi"; uint n = 512; var sb = new StringBuilder(512); GetRawInputDeviceInfo(h, 0x20000007, sb, ref n); string y = sb.ToString(); s = "bilinmeyen klavye"; if (y.Length > 4) { string id = y.Substring(4); int i = id.LastIndexOf("#{"); if (i > 0) id = id.Substring(0, i); id = id.Replace('#', '\\'); if (id.StartsWith("ACPI", StringComparison.OrdinalIgnoreCase)) s = "dahili klavye"; else { var l = Veri.Aygit.Hazir; var a = l == null ? null : l.FirstOrDefault(q => q.Id.Equals(id, StringComparison.OrdinalIgnoreCase)); var m = System.Text.RegularExpressions.Regex.Match(id, "VID_([0-9A-F]{4}).*?PID_([0-9A-F]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant); s = (a != null ? a.Ad : "USB/Bluetooth klavye") + (m.Success ? " (" + m.Groups[1].Value + ":" + m.Groups[2].Value + ")" : ""); } } return adlar[h] = s;
         }
         IntPtr Kanca(IntPtr w, int m, IntPtr wp, IntPtr lp, ref bool ok)
         {
@@ -170,7 +177,7 @@ namespace PCRontgeni
         static readonly string[] Ad = { "Sıralı okuma", "Sıralı yazma", "4K okuma", "4K yazma" };
         public DiskTesti() : base("Disk hız testi", "Seçilen sürücüye geçici bir dosya yazar, okur ve siler. Ölçerken başka program çalıştırmayın.", 680)
         {
-            foreach (var x in DriveInfo.GetDrives()) try { if (x.IsReady && (x.DriveType == DriveType.Fixed || x.DriveType == DriveType.Removable)) sec.Items.Add(x.Name.Substring(0, 2) + "  " + x.VolumeLabel + "  (" + Y.Boyut(x.AvailableFreeSpace) + " boş)"); } catch { } sec.SelectedIndex = 0; System.Windows.Automation.AutomationProperties.SetName(sec, "Sürücü");
+            foreach (var x in DriveInfo.GetDrives()) try { if ((x.DriveType == DriveType.Fixed || x.DriveType == DriveType.Removable) && x.IsReady) sec.Items.Add(x.Name.Substring(0, 2) + "  " + x.VolumeLabel + "  (" + Y.Boyut(x.AvailableFreeSpace) + " boş)"); } catch { } sec.SelectedIndex = 0; System.Windows.Automation.AutomationProperties.SetName(sec, "Sürücü");
             var u = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) }; b = Arayuz.Dugme("Ölç", Basla, "AnaDugme"); b.Margin = new Thickness(10, 0, 0, 0); u.Children.Add(sec); u.Children.Add(b); Ic.Children.Add(u); var w = new WrapPanel(); for (int i = 0; i < 4; i++) w.Children.Add(Sonuc(Ad[i], out v[i], i < 2 ? "büyük dosyalar" : "küçük parçalar")); Ic.Children.Add(w); Ic.Children.Add(pb); d = Arayuz.Yazi("Karşılaştırma için sıralı okuma: sabit disk 80–160, SATA SSD 450–560, NVMe SSD 1.500–7.000 MB/sn.", 13, "Ikincil", false, new Thickness(0, 0, 0, 14)); Ic.Children.Add(d); Ic.Children.Add(gec); Gecmis();
         }
         void Gecmis() { gec.Content = Arayuz.TabloYap(OlcumTablo("disk", new[] { 1.0, 1.3, 1.3, 1.1, 1.1 }, "Sürücü", "Okuma", "Yazma", "4K okuma", "4K yazma")); }
@@ -182,15 +189,17 @@ namespace PCRontgeni
         // ilerleme(sıra, MB/sn, 0-1)
         public static void Olc(string surucu, Action<int, double, double> bildir, Func<bool> iptal, int mb = 512)
         {
-            string kl = Path.GetTempPath(); if (!kl.StartsWith(surucu, StringComparison.OrdinalIgnoreCase)) kl = surucu + "\\"; string yol = Path.Combine(kl, "pc_rontgeni_hiz_" + Process.GetCurrentProcess().Id + ".tmp"); long bos = new DriveInfo(surucu).AvailableFreeSpace; while (mb > 64 && bos < (mb + 512L) << 20) mb /= 2; if (bos < (mb + 128L) << 20) throw new Exception("sürücüde yeterli boş yer yok.");
+            // TEMP o sürücüde değilse kökte kendi klasörümüzü açarız: Windows sürücü köküne dosya yazmaya izin vermez, klasör açmaya verir
+            string kl = Path.GetTempPath(); bool yeniKl = false; if (!kl.StartsWith(surucu, StringComparison.OrdinalIgnoreCase)) { kl = Path.Combine(surucu + "\\", "PC Rontgeni hiz testi"); yeniKl = !Directory.Exists(kl); } string yol = Path.Combine(kl, "pc_rontgeni_hiz_" + Process.GetCurrentProcess().Id + ".tmp"); long bos = new DriveInfo(surucu).AvailableFreeSpace; while (mb > 64 && bos < (mb + 512L) << 20) mb /= 2; if (bos < (mb + 128L) << 20) throw new Exception("sürücüde yeterli boş yer yok.");
             const int PAR = 1 << 20; IntPtr t = Win32.VirtualAlloc(IntPtr.Zero, new IntPtr(PAR), 0x3000, 4), h = Win32.GECERSIZ; var rnd = new Random(7); try
             {
+                if (yeniKl) Directory.CreateDirectory(kl);
                 var dolu = new byte[PAR]; rnd.NextBytes(dolu); Marshal.Copy(dolu, 0, t, PAR); h = Win32.CreateFile(yol, 0xC0000000, 0, IntPtr.Zero, 2, 0x20000000 | 0x80000000 | 0x04000000, IntPtr.Zero); if (h == Win32.GECERSIZ) throw new System.ComponentModel.Win32Exception(); int n; var sw = Stopwatch.StartNew(); long top = 0;
                 for (int i = 0; i < mb; i++) { if (iptal()) return; if (!Win32.WriteFile(h, t, PAR, out n, IntPtr.Zero) || n != PAR) throw new System.ComponentModel.Win32Exception(); top += n; if (i % 8 == 7) bildir(1, top / 1e6 / sw.Elapsed.TotalSeconds, .25 * (i + 1) / mb); if (sw.Elapsed.TotalSeconds > 25 && i > 31) { mb = i + 1; break; } }
                 bildir(1, top / 1e6 / sw.Elapsed.TotalSeconds, .25); Win32.SetFilePointerEx(h, 0, IntPtr.Zero, 0); top = 0; sw = Stopwatch.StartNew(); for (int i = 0; i < mb; i++) { if (iptal()) return; if (!Win32.ReadFile(h, t, PAR, out n, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception(); top += n; if (i % 8 == 7) bildir(0, top / 1e6 / sw.Elapsed.TotalSeconds, .25 + .25 * (i + 1) / mb); } bildir(0, top / 1e6 / sw.Elapsed.TotalSeconds, .5);
                 for (int tur = 0; tur < 2; tur++) { top = 0; sw = Stopwatch.StartNew(); int k = 0; while (sw.Elapsed.TotalSeconds < 4) { if (iptal()) return; Win32.SetFilePointerEx(h, (long)rnd.Next(mb * 256) * 4096, IntPtr.Zero, 0); bool ok = tur == 0 ? Win32.ReadFile(h, t, 4096, out n, IntPtr.Zero) : Win32.WriteFile(h, t, 4096, out n, IntPtr.Zero); if (!ok) throw new System.ComponentModel.Win32Exception(); top += n; if (++k % 400 == 0) bildir(2 + tur, top / 1e6 / sw.Elapsed.TotalSeconds, .5 + .25 * tur + sw.Elapsed.TotalSeconds / 16); } bildir(2 + tur, top / 1e6 / sw.Elapsed.TotalSeconds, .75 + .25 * tur); }
             }
-            finally { if (h != Win32.GECERSIZ) Win32.CloseHandle(h); Win32.VirtualFree(t, IntPtr.Zero, 0x8000); try { if (File.Exists(yol)) File.Delete(yol); } catch { } }
+            finally { if (h != Win32.GECERSIZ) Win32.CloseHandle(h); Win32.VirtualFree(t, IntPtr.Zero, 0x8000); try { if (File.Exists(yol)) File.Delete(yol); } catch { } if (yeniKl) try { Directory.Delete(kl, false); } catch { } }
         }
     }
 
@@ -219,36 +228,98 @@ namespace PCRontgeni
     // ---------------------------------------------------------------- internet
     class AgTesti : TestPencere
     {
-        readonly TextBlock mod, net, dns, ind, yuk, d; readonly Button b1, b2; readonly ContentControl gec = new ContentControl { Focusable = false };
-        public AgTesti() : base("İnternet testi", "Gecikme testi birkaç küçük istek gönderir. Hız testi speed.cloudflare.com ile en çok 120 MB veri alışverişi yapar.", 720)
+        readonly TextBlock mod, net, dns, ind, yuk, d; readonly Button b1, b2; readonly ContentControl gec = new ContentControl { Focusable = false }; readonly TextBox paket = new TextBox { Width = 90, Margin = new Thickness(10, 0, 8, 0), Tag = "örn. 100" };
+        public AgTesti() : base("İnternet testi", "Gecikme testi birkaç küçük istek gönderir. Hız testi speed.cloudflare.com ile en çok 270 MB veri alışverişi yapar.", 780)
         {
-            var u = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) }; b1 = Arayuz.Dugme("Gecikmeyi ölç", () => Basla(false)); b2 = Arayuz.Dugme("Gecikme ve hızı ölç", () => Basla(true), "AnaDugme"); b2.Margin = new Thickness(0, 0, 8, 0); u.Children.Add(b2); u.Children.Add(b1); Ic.Children.Add(u); var w = new WrapPanel(); w.Children.Add(Sonuc("Modeme gecikme", out mod)); w.Children.Add(Sonuc("İnternete gecikme", out net)); w.Children.Add(Sonuc("Adres çözme (DNS)", out dns)); w.Children.Add(Sonuc("İndirme", out ind)); w.Children.Add(Sonuc("Yükleme", out yuk)); Ic.Children.Add(w); d = Arayuz.Yazi("", 13.5, "Ikincil", false, new Thickness(0, 0, 0, 14)); Ic.Children.Add(d); Ic.Children.Add(gec); Gecmis();
+            var u = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) }; b1 = Arayuz.Dugme("Gecikmeyi ölç", () => Basla(false)); b2 = Arayuz.Dugme("Gecikme ve hızı ölç", () => Basla(true), "AnaDugme"); b2.Margin = new Thickness(0, 0, 8, 0); u.Children.Add(b2); u.Children.Add(b1); var rb = Arayuz.Dugme("Ölçümleri rapor olarak kaydet", RaporKaydet); rb.Margin = new Thickness(8, 0, 0, 0); u.Children.Add(rb); Ic.Children.Add(u);
+            // taahhüt edilen (paket) hız: yazılırsa her ölçüm paketin yüzdesi olarak da gösterilir
+            var pk = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) }; var pa = Arayuz.Yazi("İnternet paketinizin hızı", 13.5); pa.VerticalAlignment = VerticalAlignment.Center; paket.SetResourceReference(FrameworkElement.StyleProperty, "Girdi"); double pv = Paket(); paket.Text = pv > 0 ? pv.ToString("0.##", Y.TR) : ""; System.Windows.Automation.AutomationProperties.SetName(paket, "İnternet paketinizin hızı, megabit"); paket.LostFocus += (s, e) => PaketKaydet(); paket.KeyDown += (s, e) => { if (e.Key == Key.Enter) PaketKaydet(); }; var pb = Arayuz.Yazi("Mbit/sn", 13.5, "Ikincil"); pb.VerticalAlignment = VerticalAlignment.Center; pk.Children.Add(pa); pk.Children.Add(paket); pk.Children.Add(pb); Ic.Children.Add(pk);
+            Ic.Children.Add(Arayuz.Yazi("İsteğe bağlı. Sözleşmede ya da faturada yazar (\"100 Mbps'e kadar\" gibi). Şikâyet etmeden önce kabloyla ölçün: Wi-Fi hızı modemin değil kablosuzun sınırına takılabilir.", 13, "Ikincil", false, new Thickness(0, 0, 0, 14)));
+            var w = new WrapPanel(); w.Children.Add(Sonuc("Modeme gecikme", out mod)); w.Children.Add(Sonuc("İnternete gecikme", out net)); w.Children.Add(Sonuc("Adres çözme (DNS)", out dns)); w.Children.Add(Sonuc("İndirme", out ind)); w.Children.Add(Sonuc("Yükleme", out yuk)); Ic.Children.Add(w); d = Arayuz.Yazi("", 13.5, "Ikincil", false, new Thickness(0, 0, 0, 14)); Ic.Children.Add(d); Ic.Children.Add(gec); Gecmis();
         }
-        void Gecmis() { gec.Content = Arayuz.TabloYap(OlcumTablo("ag", new[] { 1.0, 1.0, 1.1, 1.1 }, "Modem", "İnternet", "İndirme", "Yükleme")); }
+        public static double Paket() { double v; return double.TryParse(Ayar.Al("paket_mbps"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : -1; }
+        void PaketKaydet()
+        {
+            string s = (paket.Text ?? "").Trim().Replace(" ", ""); double v; double eski = Paket();
+            if (s == "") v = -1; else if (!double.TryParse(s.Replace('.', ','), System.Globalization.NumberStyles.Float, Y.TR, out v) || v <= 0 || v > 100000) { d.Text = "Paket hızını yalnız sayı olarak yazın, örneğin 100."; return; }
+            if (v == eski) return; Ayar.Koy("paket_mbps", v > 0 ? v.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""); Gecmis();
+        }
+        // "85 Mbit/sn" → 85; boş ya da okunamazsa -1
+        static double Mbit(string s) { if (string.IsNullOrEmpty(s)) return -1; var p = s.Split(' '); double v; return double.TryParse(p[0], System.Globalization.NumberStyles.Float, Y.TR, out v) ? v : -1; }
+        // satır: tarih, "ag", modem, internet, indirme, yükleme, [paket o gün], [bağlantı türü]
+        static double SatirPaket(string[] p) { double v; return p.Length > 6 && double.TryParse(p[6], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : Paket(); }
+        static Durum YuzdeDurum(double y) { return y >= 80 ? Durum.Iyi : y >= 50 ? Durum.Uyari : Durum.Kotu; }
+        void Gecmis()
+        {
+            bool pk = Paket() > 0 || OlcumOku("ag").Any(p => p.Length > 6 && p[6] != ""); var sp = new StackPanel();
+            var t = new Tablo("Önceki ölçümler", pk ? new[] { "Tarih", "Bağlantı", "Modem", "İnternet", "İndirme", "Yükleme", "Paketin" } : new[] { "Tarih", "Bağlantı", "Modem", "İnternet", "İndirme", "Yükleme" }) { Bos = "Henüz ölçüm yok." }.Genislik(pk ? new[] { 1.5, .8, .9, .9, 1.1, 1.1, .8 } : new[] { 1.5, .8, .9, .9, 1.1, 1.1 });
+            var g = new Grafik { Baslik = "İndirme hızı, paketin yüzdesi", Aciklama = "Son 30 hız ölçümü. 100 = paketin tamamı.", Birim = "%", EnAzUst = 100 };
+            foreach (var p in OlcumOku("ag"))
+            {
+                if (p.Length < 6) continue; DateTime dt; DateTime.TryParse(p[0], out dt); double i = Mbit(p[4]), pp = SatirPaket(p), yz = i >= 0 && pp > 0 ? i * 100 / pp : -1;
+                var r = new List<object> { Hucre.Tarih(dt), p.Length > 7 ? p[7] : "", p[2], p[3], p[4], p[5] }; if (pk) r.Add(yz >= 0 ? Hucre.Dr("%" + yz.ToString("0"), YuzdeDurum(yz)) : new Hucre { M = "" }); t.Ekle(r.ToArray());
+                if (yz >= 0 && g.Deger.Count < 30) { g.Etiket.Insert(0, dt.ToString("dd.MM")); g.Deger.Insert(0, yz); g.Ipucu.Insert(0, Y.Tarih(dt) + "  ·  " + p[4] + "  ·  paketin %" + yz.ToString("0")); }
+            }
+            if (g.Deger.Count >= 2) { var ge = Arayuz.GrafikYap(g) as FrameworkElement; if (ge != null) ge.Margin = new Thickness(0, 0, 0, 14); sp.Children.Add(ge); }
+            sp.Children.Add(Arayuz.TabloYap(t)); gec.Content = sp;
+        }
+        // İnternet sağlayıcıya şikâyet ya da kendi takibiniz için yazdırılabilir özet
+        void RaporKaydet()
+        {
+            var l = OlcumOku("ag").Where(p => p.Length >= 6 && Mbit(p[4]) >= 0).ToList(); if (l.Count == 0) { d.Text = "Raporda gösterilecek hız ölçümü yok. Önce \"Gecikme ve hızı ölç\" ile ölçün."; return; }
+            var f = new Microsoft.Win32.SaveFileDialog { FileName = "İnternet hız ölçümleri " + DateTime.Now.ToString("yyyy-MM-dd") + ".html", Filter = "Web sayfası (HTML)|*.html", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) }; if (f.ShowDialog(this) != true) return;
+            Func<string, string> H = System.Net.WebUtility.HtmlEncode; var s = new StringBuilder(); double pk = Paket(); var ind = l.Select(p => Mbit(p[4])).ToList(); var yz = l.Select(p => { double pp = SatirPaket(p); return pp > 0 ? Mbit(p[4]) * 100 / pp : -1; }).Where(x => x >= 0).ToList();
+            s.Append("<!DOCTYPE html><html lang=\"tr\"><head><meta charset=\"utf-8\"><title>İnternet hız ölçümleri</title><style>body{font-family:Segoe UI,Arial,sans-serif;color:#111;background:#fff;max-width:900px;margin:24px auto;padding:0 16px;font-size:14px}h1{font-size:22px;margin:0 0 4px}p{margin:6px 0}table{border-collapse:collapse;width:100%;margin-top:14px}th,td{border:1px solid #bbb;padding:5px 8px;text-align:left}th{background:#eee}.k{color:#a00;font-weight:600}.u{color:#8a5a00}.i{color:#060}</style></head><body>");
+            s.Append("<h1>İnternet hız ölçümleri</h1><p>Hazırlanma: " + H(DateTime.Now.ToString("dd.MM.yyyy HH:mm")) + " · PC Röntgeni " + H(Y.Surum) + " · Ölçüm sunucusu: speed.cloudflare.com</p>");
+            if (pk > 0) s.Append("<p>Paket (taahhüt edilen) hız: <b>" + H(pk.ToString("0.##", Y.TR)) + " Mbit/sn</b></p>");
+            s.Append("<p>Hız ölçümü sayısı: <b>" + l.Count + "</b> · İndirme ortalama <b>" + H(ind.Average().ToString("0.#", Y.TR)) + "</b>, en düşük " + H(ind.Min().ToString("0.#", Y.TR)) + ", en yüksek " + H(ind.Max().ToString("0.#", Y.TR)) + " Mbit/sn</p>");
+            if (yz.Count > 0) s.Append("<p>Ortalama: paketin <b>%" + yz.Average().ToString("0") + "</b>'i · Paketin yarısının altında kalan ölçüm: <b>" + yz.Count(x => x < 50) + "</b></p>");
+            s.Append("<table><tr><th>Tarih</th><th>Bağlantı</th><th>Modem</th><th>İnternet</th><th>İndirme</th><th>Yükleme</th>" + (yz.Count > 0 ? "<th>Paketin</th>" : "") + "</tr>");
+            foreach (var p in l) { DateTime dt; DateTime.TryParse(p[0], out dt); double pp = SatirPaket(p), y = pp > 0 ? Mbit(p[4]) * 100 / pp : -1; string c = y < 0 ? "" : y >= 80 ? "i" : y >= 50 ? "u" : "k"; s.Append("<tr><td>" + H(dt.ToString("dd.MM.yyyy HH:mm")) + "</td><td>" + H(p.Length > 7 ? p[7] : "") + "</td><td>" + H(p[2]) + "</td><td>" + H(p[3]) + "</td><td>" + H(p[4]) + "</td><td>" + H(p[5]) + "</td>" + (yz.Count > 0 ? "<td class=\"" + c + "\">" + (y >= 0 ? "%" + y.ToString("0") : "") + "</td>" : "") + "</tr>"); }
+            s.Append("</table><p style=\"margin-top:14px;color:#555\">Ölçümler bu bilgisayardan yapıldı. Wi-Fi ile alınan sonuçlar kablosuzun sınırına takılabilir; kabloyla alınanlar sağlayıcının hızını daha doğru gösterir. Aynı anda başka indirme yapılıyorsa sonuç düşük çıkar.</p></body></html>");
+            File.WriteAllText(f.FileName, s.ToString(), new UTF8Encoding(true)); Y.Ac(f.FileName);
+        }
         static string Ms(double v) { return v < 0 ? "yanıt yok" : v < 1 ? "<1 ms" : v.ToString("0") + " ms"; }
         // ortalama ms, kayıp oranı
         public static double[] PingOlc(string adres, int adet = 10) { var l = new List<double>(); using (var p = new Ping()) for (int i = 0; i < adet; i++) { try { var r = p.Send(adres, 1200); if (r.Status == IPStatus.Success) l.Add(r.RoundtripTime); } catch { } if (l.Count == 0 && i == 2) break; Thread.Sleep(60); } return new[] { l.Count == 0 ? -1 : l.Average(), l.Count == 0 ? 1 : 1 - l.Count / (double)adet, l.Count == 0 ? 0 : l.Max() - l.Min() }; }
-        public static string Gecit() { foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) if (n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback) foreach (var g in n.GetIPProperties().GatewayAddresses) if (g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && g.Address.ToString() != "0.0.0.0") return g.Address.ToString(); return null; }
+        // Son bulunan ağ geçidinin bağlantı türü ("Kablo", "Wi-Fi")
+        public static string GecitTuru;
+        // VPN ve sanal kartların ağ geçidi değil, asıl kartınki (yoksa herhangi biri)
+        public static string Gecit()
+        {
+            string yedek = null, yedekTur = null; foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) { if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue; bool sanal = AgTara.SanalKart(n);
+                foreach (var g in n.GetIPProperties().GatewayAddresses) if (g.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && g.Address.ToString() != "0.0.0.0") { string tur = n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? "Wi-Fi" : sanal ? "Sanal" : "Kablo"; if (!sanal) { GecitTuru = tur; return g.Address.ToString(); } if (yedek == null) { yedek = g.Address.ToString(); yedekTur = tur; } } }
+            GecitTuru = yedekTur; return yedek;
+        }
+        // Ping'e kapalı ağlarda internet gerçekten var mı?
+        public static bool HttpsDene() { try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 768); var q = (HttpWebRequest)WebRequest.Create("https://speed.cloudflare.com/__down?bytes=0"); q.Timeout = 6000; q.ReadWriteTimeout = 6000; using (q.GetResponse()) return true; } catch (WebException e) { return e.Response != null; } catch { return false; } }
         public static double Indir(Action<double> bildir, Func<bool> iptal)
         {
+            // Hızlı (gigabit) bağlantılar 8 saniyeyi doldurabilsin diye sınır 250 MB; her istek 25 MB
             ServicePointManager.SecurityProtocol = (SecurityProtocolType)(3072 | 768); ServicePointManager.DefaultConnectionLimit = 12; long top = 0; var sw = Stopwatch.StartNew(); string hata = null; var l = new List<Thread>(); bool bit = false;
-            for (int k = 0; k < 4; k++) { var t = new Thread(() => { try { while (!bit) { var q = (HttpWebRequest)WebRequest.Create("https://speed.cloudflare.com/__down?bytes=25000000"); q.Timeout = 8000; q.ReadWriteTimeout = 8000; using (var c = q.GetResponse()) using (var s = c.GetResponseStream()) { var b = new byte[65536]; int n; while (!bit && (n = s.Read(b, 0, b.Length)) > 0) Interlocked.Add(ref top, n); if (bit) q.Abort(); } if (Interlocked.Read(ref top) > 75000000) break; } } catch (Exception e) { hata = e.Message; } }) { IsBackground = true }; l.Add(t); t.Start(); }
-            double son = 0; long t0 = 0; double s0 = 0; while (sw.Elapsed.TotalSeconds < 8 && l.Any(t => t.IsAlive) && !iptal()) { Thread.Sleep(250); long n = Interlocked.Read(ref top); if (s0 == 0 && sw.Elapsed.TotalSeconds > 1 && n > 0) { s0 = sw.Elapsed.TotalSeconds; t0 = n; } son = s0 > 0 && sw.Elapsed.TotalSeconds - s0 > .7 ? (n - t0) * 8 / 1e6 / (sw.Elapsed.TotalSeconds - s0) : n * 8 / 1e6 / sw.Elapsed.TotalSeconds; bildir(son); if (n > 95000000) break; } bit = true; if (Interlocked.Read(ref top) == 0) throw new Exception(hata ?? "sunucudan veri gelmedi."); return son;
+            for (int k = 0; k < 4; k++) { var t = new Thread(() => { try { while (!bit) { var q = (HttpWebRequest)WebRequest.Create("https://speed.cloudflare.com/__down?bytes=25000000"); q.Timeout = 8000; q.ReadWriteTimeout = 8000; using (var c = q.GetResponse()) using (var s = c.GetResponseStream()) { var b = new byte[65536]; int n; while (!bit && (n = s.Read(b, 0, b.Length)) > 0) Interlocked.Add(ref top, n); if (bit) q.Abort(); } if (Interlocked.Read(ref top) > 230000000) break; } } catch (Exception e) { hata = e.Message; } }) { IsBackground = true }; l.Add(t); t.Start(); }
+            double son = 0; long t0 = 0; double s0 = 0; while (sw.Elapsed.TotalSeconds < 8 && l.Any(t => t.IsAlive) && !iptal()) { Thread.Sleep(250); long n = Interlocked.Read(ref top); if (s0 == 0 && sw.Elapsed.TotalSeconds > 1 && n > 0) { s0 = sw.Elapsed.TotalSeconds; t0 = n; } son = s0 > 0 && sw.Elapsed.TotalSeconds - s0 > .7 ? (n - t0) * 8 / 1e6 / (sw.Elapsed.TotalSeconds - s0) : n * 8 / 1e6 / sw.Elapsed.TotalSeconds; bildir(son); if (n > 250000000) break; } bit = true; if (Interlocked.Read(ref top) == 0) throw new Exception(hata ?? "sunucudan veri gelmedi."); return son;
         }
         public static double Yukle(Action<double> bildir, Func<bool> iptal)
         {
             var b = new byte[16384]; new Random(3).NextBytes(b); const int BOY = 20000000; var q = (HttpWebRequest)WebRequest.Create("https://speed.cloudflare.com/__up"); q.Method = "POST"; q.ContentType = "application/octet-stream"; q.ContentLength = BOY; q.AllowWriteStreamBuffering = false; q.Timeout = 40000; q.ReadWriteTimeout = 15000; double son = 0; var s = q.GetRequestStream(); var sw = Stopwatch.StartNew(); int n = 0, k = 0;
-            while (n < BOY) { int a = Math.Min(b.Length, BOY - n); s.Write(b, 0, a); n += a; if (++k % 16 == 0) { son = n * 8 / 1e6 / sw.Elapsed.TotalSeconds; if (k % 32 == 0) bildir(son); if (sw.Elapsed.TotalSeconds > 8 || iptal()) { q.Abort(); return son; } } } s.Close(); using (q.GetResponse()) son = n * 8 / 1e6 / sw.Elapsed.TotalSeconds; return son;
+            while (n < BOY) { if (iptal()) { q.Abort(); return son; } int a = Math.Min(b.Length, BOY - n); s.Write(b, 0, a); n += a; if (++k % 16 == 0) { son = n * 8 / 1e6 / sw.Elapsed.TotalSeconds; if (k % 32 == 0) bildir(son); if (sw.Elapsed.TotalSeconds > 8) { q.Abort(); return son; } } } s.Close(); using (q.GetResponse()) son = n * 8 / 1e6 / sw.Elapsed.TotalSeconds; return son;
         }
         void Basla(bool hiz)
         {
-            b1.IsEnabled = b2.IsEnabled = false; foreach (var t in new[] { mod, net, dns, ind, yuk }) t.Text = "–"; d.Text = "Gecikme ölçülüyor…"; string a = "", b = "", c = "", e = "", not = "";
+            PaketKaydet(); b1.IsEnabled = b2.IsEnabled = false; foreach (var t in new[] { mod, net, dns, ind, yuk }) t.Text = "–"; d.Text = "Gecikme ölçülüyor…"; string a = "", b = "", c = "", e = "", not = "", tur = ""; double pk = Paket(), ih = -1;
             Arka(() =>
             {
-                string g = Gecit(); if (g == null) throw new Exception("ağ bağlantısı yok."); var p = PingOlc(g); a = Ms(p[0]); Ui(() => mod.Text = a); var q = PingOlc("1.1.1.1"); if (q[0] < 0) q = PingOlc("8.8.8.8"); b = Ms(q[0]); Ui(() => net.Text = b); double dm = -1; try { var sw = Stopwatch.StartNew(); Dns.GetHostEntry("speed.cloudflare.com"); dm = sw.Elapsed.TotalMilliseconds; } catch { } string ds = Ms(dm); Ui(() => dns.Text = ds);
-                not = p[0] > 30 || p[1] > .15 ? "Sorun evin içinde görünüyor: modeme ulaşmak bile yavaş. Modeme yaklaşın ya da kablo deneyin." : q[0] < 0 ? "Modeme ulaşılıyor ama internete ulaşılamıyor." : q[1] > .05 ? "İnternette paket kaybı var (%" + (q[1] * 100).ToString("0") + ")." : "Bağlantı düzgün. Gecikme oynaması " + q[2].ToString("0") + " ms.";
-                if (!hiz) return; Ui(() => d.Text = "İndirme hızı ölçülüyor…"); Func<double, string> m = v => v.ToString(v < 10 ? "0.0" : "0", Y.TR) + " Mbit/sn"; double i = Indir(v => Ui(() => ind.Text = m(v)), () => Kapandi); c = m(i); Ui(() => { ind.Text = c; d.Text = "Yükleme hızı ölçülüyor…"; }); double y = Yukle(v => Ui(() => yuk.Text = m(v)), () => Kapandi); e = m(y); Ui(() => yuk.Text = e);
-            }, h => { b1.IsEnabled = b2.IsEnabled = true; d.Text = h == null ? not : "Ölçülemedi: " + h; if (h == null) { OlcumYaz("ag", a, b, c, e); Gecmis(); } });
+                string g = Gecit(); if (g == null) throw new Exception("ağ bağlantısı yok."); tur = GecitTuru ?? ""; var p = PingOlc(g); a = Ms(p[0]); Ui(() => mod.Text = a); var q = PingOlc("1.1.1.1"); if (q[0] < 0) q = PingOlc("8.8.8.8"); b = Ms(q[0]); Ui(() => net.Text = b); double dm = -1; try { var sw = Stopwatch.StartNew(); Dns.GetHostEntry("speed.cloudflare.com"); dm = sw.Elapsed.TotalMilliseconds; } catch { } string ds = Ms(dm); Ui(() => dns.Text = ds);
+                // Modem ping'e yanıt vermeyebilir; bu tek başına sorun değildir. İnternet ping'i kapalıysa (bazı kurum ağları) sayfa açılıyor mu diye bakılır.
+                bool https = q[0] < 0 && HttpsDene();
+                not = p[0] >= 0 && (p[0] > 30 || p[1] > .15) ? "Sorun evin içinde görünüyor: modeme ulaşmak bile yavaş. Modeme yaklaşın ya da kablo deneyin."
+                    : q[0] < 0 ? (https ? "İnternet çalışıyor; yalnız bu ağ ping isteklerini engelliyor, bu yüzden gecikme ölçülemedi." : p[0] >= 0 ? "Modeme ulaşılıyor ama internete ulaşılamıyor." : "İnternete ulaşılamıyor.")
+                    : q[1] > .05 ? "İnternette paket kaybı var (%" + (q[1] * 100).ToString("0") + ")."
+                    : "Bağlantı düzgün. Gecikme oynaması " + q[2].ToString("0") + " ms." + (p[0] < 0 ? " Modem ping'e yanıt vermiyor; birçok modemde bu normaldir." : "");
+                if (!hiz || Kapandi) return; Ui(() => d.Text = "İndirme hızı ölçülüyor…"); Func<double, string> m = v => v.ToString(v < 10 ? "0.0" : "0", Y.TR) + " Mbit/sn"; double i = Indir(v => Ui(() => ind.Text = m(v)), () => Kapandi); ih = i; c = m(i); Ui(() => { ind.Text = c; d.Text = "Yükleme hızı ölçülüyor…"; }); if (Kapandi) return; double y = Yukle(v => Ui(() => yuk.Text = m(v)), () => Kapandi); e = m(y); Ui(() => yuk.Text = e);
+                if (pk > 0 && ih >= 0) { double yz = ih * 100 / pk; not += " İndirme paketinizin %" + yz.ToString("0") + "'i" + (yz < 50 ? (tur == "Wi-Fi" ? "; Wi-Fi ile ölçüldü, kabloyla tekrar deneyin." : "; düşük. Birkaç farklı saatte ölçüp rapor alabilirsiniz.") : "."); }
+            }, h => { b1.IsEnabled = b2.IsEnabled = true; d.Text = h == null ? not : "Ölçülemedi: " + h; if (h == null) { OlcumYaz("ag", a, b, c, e, pk > 0 && c != "" ? pk.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", tur); Gecmis(); } });
         }
     }
 
@@ -259,25 +330,28 @@ namespace PCRontgeni
         readonly ComboBox sec = new ComboBox { MinWidth = 260, Padding = new Thickness(8, 6, 8, 6) }; readonly Button b; readonly TextBlock d; readonly ContentControl so = new ContentControl { Focusable = false }; volatile bool dur; bool calisiyor;
         public BuyukDosya() : base("Büyük dosya bulucu", "Hangi dosya ve klasörlerin yer kapladığını gösterir. Silmez; yerini açmak için satıra çift tıklayın.", 920)
         {
-            foreach (var x in DriveInfo.GetDrives()) try { if (x.IsReady) sec.Items.Add(x.Name); } catch { } sec.Items.Add("Klasör seç…"); sec.SelectedIndex = 0; System.Windows.Automation.AutomationProperties.SetName(sec, "Taranacak yer"); sec.SelectionChanged += (s, e) => { if (sec.SelectedIndex == sec.Items.Count - 1 && (string)sec.SelectedItem == "Klasör seç…") Dispatcher.BeginInvoke(new Action(KlasorSec)); };
+            foreach (var x in DriveInfo.GetDrives()) try { if ((x.DriveType == DriveType.Fixed || x.DriveType == DriveType.Removable) && x.IsReady) sec.Items.Add(x.Name); } catch { } sec.Items.Add("Klasör seç…"); sec.SelectedIndex = 0; System.Windows.Automation.AutomationProperties.SetName(sec, "Taranacak yer"); sec.SelectionChanged += (s, e) => { if (sec.SelectedIndex == sec.Items.Count - 1 && (string)sec.SelectedItem == "Klasör seç…") Dispatcher.BeginInvoke(new Action(KlasorSec)); };
             var u = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) }; b = Arayuz.Dugme("Tara", Basla, "AnaDugme"); b.Margin = new Thickness(10, 0, 0, 0); u.Children.Add(sec); u.Children.Add(b); Ic.Children.Add(u); d = Arayuz.Yazi("", 13.5, "Ikincil", false, new Thickness(0, 0, 0, 12)); Ic.Children.Add(d); Ic.Children.Add(so); Closed += (s, e) => dur = true;
         }
         void KlasorSec() { using (var f = new System.Windows.Forms.FolderBrowserDialog { Description = "Taranacak klasör" }) { if (f.ShowDialog() == System.Windows.Forms.DialogResult.OK) { sec.Items.Insert(0, f.SelectedPath); } sec.SelectedIndex = 0; } }
+        // Son taramada atlanan, yalnız bulutta duran (OneDrive "isteğe bağlı") dosyaların toplamı
+        public static long SonBulut;
+        const FileAttributes BULUT = (FileAttributes)0x400000 | (FileAttributes)0x40000 | FileAttributes.Offline;   // RecallOnDataAccess, RecallOnOpen, Offline
         public static void Tara(string kok, Func<bool> dur, Action<long, long, string> bildir, out List<Oge> dosya, out List<Oge> klasor, out long toplam, out int kapali)
         {
-            var ds = new List<Oge>(); var kl = new List<Oge>(); long esik = 1 << 20, adet = 0, top = 0; int kap = 0, son = Environment.TickCount; Func<string, int, long> gez = null;
+            var ds = new List<Oge>(); var kl = new List<Oge>(); long esik = 1 << 20, adet = 0, top = 0, bulut = 0; int kap = 0, son = Environment.TickCount; Func<string, int, long> gez = null;
             gez = (yol, der) =>
             {
-                if (dur() || der > 120) return 0; long t = 0, enb = 0; try { foreach (var f in new DirectoryInfo(yol).EnumerateFileSystemInfos()) { try { if ((f.Attributes & FileAttributes.ReparsePoint) != 0 && (f.Attributes & FileAttributes.Directory) != 0) continue; var dd = f as DirectoryInfo; if (dd != null) { long a = gez(dd.FullName, der + 1); t += a; enb = Math.Max(enb, a); continue; } long n = ((FileInfo)f).Length; adet++; t += n; top += n; if (n >= esik) { ds.Add(new Oge { Yol = f.FullName, Boy = n, Tarih = f.LastWriteTime }); if (ds.Count > 4000) { ds = ds.OrderByDescending(x => x.Boy).Take(1000).ToList(); esik = ds.Last().Boy; } } } catch { } } } catch { kap++; }
+                if (dur() || der > 120) return 0; long t = 0, enb = 0; try { foreach (var f in new DirectoryInfo(yol).EnumerateFileSystemInfos()) { try { if ((f.Attributes & FileAttributes.ReparsePoint) != 0 && (f.Attributes & FileAttributes.Directory) != 0) continue; var dd = f as DirectoryInfo; if (dd != null) { long a = gez(dd.FullName, der + 1); t += a; enb = Math.Max(enb, a); continue; } if ((f.Attributes & BULUT) != 0) { bulut += ((FileInfo)f).Length; continue; } long n = ((FileInfo)f).Length; adet++; t += n; top += n; if (n >= esik) { ds.Add(new Oge { Yol = f.FullName, Boy = n, Tarih = f.LastWriteTime }); if (ds.Count > 4000) { ds = ds.OrderByDescending(x => x.Boy).Take(1000).ToList(); esik = ds.Last().Boy; } } } catch { } } } catch { kap++; }
                 if (t >= 50L << 20 && enb < t * .9 && der > 0) kl.Add(new Oge { Yol = yol, Boy = t }); if (Environment.TickCount - son > 250) { son = Environment.TickCount; bildir(adet, top, yol); } return t;
-            }; gez(kok, 0); dosya = ds.OrderByDescending(x => x.Boy).Take(500).ToList(); klasor = kl.OrderByDescending(x => x.Boy).Take(300).ToList(); toplam = top; kapali = kap;
+            }; gez(kok, 0); SonBulut = bulut; dosya = ds.OrderByDescending(x => x.Boy).Take(500).ToList(); klasor = kl.OrderByDescending(x => x.Boy).Take(300).ToList(); toplam = top; kapali = kap;
         }
         void Basla()
         {
             if (calisiyor) { dur = true; return; } string k = (string)sec.SelectedItem; if (k == null || k == "Klasör seç…") { KlasorSec(); return; } calisiyor = true; dur = false; b.Content = "Durdur"; so.Content = null; List<Oge> ds = null, kl = null; long top = 0; int kap = 0;
             Arka(() => Tara(k, () => dur, (n, t, y) => Ui(() => { if (calisiyor) d.Text = n.ToString("N0", Y.TR) + " dosya, " + Y.Boyut(t) + "  ·  " + (y.Length > 80 ? y.Substring(0, 78) + "…" : y); }), out ds, out kl, out top, out kap), h =>
             {
-                calisiyor = false; b.Content = "Tara"; if (h != null) { d.Text = "Taranamadı: " + h; return; } d.Text = (dur ? "Yarıda kesildi. " : "") + "Toplam " + Y.Boyut(top) + " tarandı." + (kap > 0 ? " " + kap.ToString("N0", Y.TR) + " klasöre izin yok, boyutları sayılmadı." : "") + " Windows klasöründeki dosyaları elle silmeyin.";
+                calisiyor = false; b.Content = "Tara"; if (h != null) { d.Text = "Taranamadı: " + h; return; } d.Text = (dur ? "Yarıda kesildi. " : "") + "Toplam " + Y.Boyut(top) + " tarandı." + (kap > 0 ? " " + kap.ToString("N0", Y.TR) + " klasöre izin yok, boyutları sayılmadı." : "") + (SonBulut > 0 ? " Yalnız bulutta duran " + Y.Boyut(SonBulut) + " OneDrive dosyası diskte yer kaplamadığı için sayılmadı." : "") + " Windows klasöründeki dosyaları elle silmeyin.";
                 var t1 = new Tablo("En büyük dosyalar", "Dosya", "Boyut", "Değiştirme", "Klasör") { Bos = "1 MB'tan büyük dosya yok." }.Genislik(3, 1, 1.2, 4); foreach (var x in ds) t1.Ekle(Path.GetFileName(x.Yol), Hucre.Boyut(x.Boy), Hucre.Gun(x.Tarih), Path.GetDirectoryName(x.Yol)); var t2 = new Tablo("En büyük klasörler", "Klasör", "Boyut") { Bos = "50 MB'tan büyük klasör yok.", Aciklama = "Alt klasörleriyle birlikte" }.Genislik(6, 1); foreach (var x in kl) t2.Ekle(x.Yol, Hucre.Boyut(x.Boy));
                 var sp = new StackPanel(); foreach (var t in new[] { t1, t2 }) { var e = (Border)Arayuz.TabloYap(t); e.Margin = new Thickness(0, 0, 0, 14); sp.Children.Add(e); var g = t.Satirlar.Count > 0 ? (DataGrid)((StackPanel)e.Child).Children[1] : null; bool dosyaMi = t == t1; if (g != null) { g.MaxHeight = 300; g.MouseDoubleClick += (s, a) => { var r = g.SelectedItem as Hucre[]; if (r == null) return; string y = dosyaMi ? Path.Combine(r[3].M, r[0].M) : r[0].M; Process.Start("explorer.exe", dosyaMi ? "/select,\"" + y + "\"" : "\"" + y + "\""); }; } } so.Content = sp;
             });

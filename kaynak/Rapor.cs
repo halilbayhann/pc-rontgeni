@@ -14,20 +14,34 @@ namespace PCRontgeni
         static string H(string s) { return System.Net.WebUtility.HtmlEncode(Maskele(s ?? "")); }
         // Gizli işaretli alanların dışında kalan yerlerde de (aygıt adı, yol, ağ adı) kişisel adları siler
         static List<System.Text.RegularExpressions.Regex> maske; static readonly object kilit = new object();
+        // Kişi adı sanılıp maskelenirse raporu bozacak genel sözcükler ve markalar (tam ad için de geçerli: kullanıcı adı "Lenovo" ise markayı silmeyiz)
+        static readonly HashSet<string> Genel = new HashSet<string>(new[] { "DESKTOP", "LAPTOP", "WINDOWS", "USER", "USERS", "ADMIN", "ADMINISTRATOR", "YÖNETİCİ", "KULLANICI", "KULLANICI1", "HOME", "OFFICE", "TEST", "PC", "PC1", "PC2", "WINDOWS USER", "NETWORK", "ETHERNET", "DATA", "VERİ", "YEREL DİSK", "LOCAL DISK", "NEW VOLUME", "YENİ BİRİM", "SYSTEM", "SİSTEM", "RECOVERY", "BOOT", "OS", "WINRE", "ESD-USB", "USB", "DISK", "DİSK", "YEDEK", "BACKUP", "ARŞİV", "ARSIV", "OYUN", "GAMES", "DEPO", "MÜZİK", "FİLM", "BELGELER", "PROGRAMLAR", "DRIVE", "VOLUME", "UNTITLED", "NO NAME",
+            "INTEL", "AMD", "NVIDIA", "LENOVO", "ASUS", "ACER", "DELL", "HP", "CASPER", "MONSTER", "MICROSOFT", "SAMSUNG", "TOSHIBA", "KINGSTON", "SANDISK", "TRANSCEND", "WD", "SEAGATE", "CRUCIAL", "KIOXIA", "ADATA", "LEXAR", "SONY", "LG", "XIAOMI", "HUAWEI", "APPLE", "MSI", "GIGABYTE", "TOSHIBA EXT", "VERBATIM", "PHILIPS", "VESTEL", "EXCALIBUR", "HUAWEI", "REALTEK", "TP-LINK", "ZYXEL", "TURKCELL", "SUPERONLINE", "TÜRK TELEKOM", "TURKTELEKOM", "VODAFONE", "TTNET" }, StringComparer.OrdinalIgnoreCase);
+        static bool Genelmi(string s) { return Genel.Contains(s.Trim()) || Genel.Contains(s.Trim().ToUpperInvariant()); }
         static void MaskeKur(bool ac)
         {
             maske = null; if (!ac) return; var l = new List<string> { Environment.UserName, Environment.MachineName, Y.RegS(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "RegisteredOwner"), Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) };
-            foreach (string s in l.ToList()) l.AddRange(s.Split(' ', '.', '_', '-', '@').Where(x => x.Length >= 3 && !new[] { "DESKTOP", "LAPTOP", "WINDOWS", "USER", "USERS", "ADMIN", "ADMINISTRATOR", "KULLANICI", "HOME", "OFFICE", "TEST", "INTEL", "LENOVO", "ASUS", "ACER", "DELL", "CASPER", "MONSTER", "MICROSOFT", "SAMSUNG", "PC1", "PC2" }.Contains(x.ToUpperInvariant())));
+            foreach (string s in l.ToList()) l.AddRange((s ?? "").Split(' ', '.', '_', '-', '@').Where(x => x.Length >= 3));
             try { var w = Donanim.Wifi(); if (w != null) l.Add(w.Ad); } catch { } try { l.AddRange(Olay.Oku("Microsoft-Windows-NetworkProfile/Operational", "*[System[EventID=10000]]", 4000).Select(x => x.V("Name")).Distinct()); } catch { }
-            var r = l.Where(x => x != null && x.Trim().Length >= 3 && !new[] { "Windows User", "Kullanıcı", "Network", "Ethernet", "Admin", "User" }.Contains(x, StringComparer.OrdinalIgnoreCase)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length).Select(x => new System.Text.RegularExpressions.Regex(@"(?<![\p{L}\p{N}])" + System.Text.RegularExpressions.Regex.Escape(x) + @"(?![\p{L}\p{N}])", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)).ToList();
-            r.Insert(0, new System.Text.RegularExpressions.Regex(@"[^<>|\[\]:\r\n]{1,40}? adlı kişi(ye ait|nin)(?= )")); r.Insert(1, new System.Text.RegularExpressions.Regex(@"\p{L}+( \p{L}+)?['’]s(?= (iPhone|iPad|Galaxy|AirPods|Watch|Tab|S\d|A\d|Redmi|Phone|Buds))")); maske = r;
+            // Sürücü (birim) etiketleri ve takılan aygıtların görünen adları kişi adı taşıyabilir ("Ayşe'nin diski")
+            try { l.AddRange(Diskler.Birimler().Select(x => x.Etiket)); } catch { } try { var u = Veri.Usb.Hazir; if (u != null) l.AddRange(u.Select(x => x.Etiket)); } catch { }
+            var r = l.Where(x => x != null && x.Trim().Length >= 3 && !Genelmi(x)).Select(x => x.Trim()).ToList();
+            // Kullanıcının raporda ayrıca gizlenmesini istediği sözcükler (şirket adı, oda numarası…): kısa da olsa, genel de olsa alınır
+            r.AddRange(Ayar.Al("gizle_ek").Split(',', ';', '\n').Select(x => x.Trim()).Where(x => x.Length >= 2));
+            var rx = r.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length).Select(x => new System.Text.RegularExpressions.Regex(@"(?<![\p{L}\p{N}])" + System.Text.RegularExpressions.Regex.Escape(x) + @"(?![\p{L}\p{N}])", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)).ToList();
+            const string CIHAZ = "iPhone|iPad|Galaxy|AirPods|Watch|Tab|S\\d|A\\d|Redmi|Phone|Buds|MacBook|Pixel|Telefonu|Tableti|Bilgisayarı|Kulaklığı";
+            rx.Insert(0, new System.Text.RegularExpressions.Regex(@"[^<>|\[\]:\r\n]{1,40}? adlı kişi(ye ait|nin)(?= )")); rx.Insert(1, new System.Text.RegularExpressions.Regex(@"\p{L}+( \p{L}+)?['’]s(?= (" + CIHAZ + "))", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            rx.Insert(2, new System.Text.RegularExpressions.Regex(@"\p{Lu}\p{L}+( \p{Lu}\p{L}+)?['’](n?[ıiuü]n)(?= (" + CIHAZ + "))", System.Text.RegularExpressions.RegexOptions.IgnoreCase)); maske = rx;
         }
         static string Maskele(string s) { var m = maske; if (m == null || string.IsNullOrEmpty(s)) return s; foreach (var r in m) s = r.Replace(s, "(" + GIZ + ")"); return s; }
+        // Gizli işaretli hücrenin rapordaki hâli
+        static string HucreMetni(Hucre x, bool gizle) { return gizle && x.G && x.M != "" ? x.GM ?? GIZ : x.M; }
+        static bool HucreGizli(Hucre x, bool gizle) { return gizle && x.G && x.M != "" && x.GM == null; }
         static string C(double d) { return d.ToString("0.##", CultureInfo.InvariantCulture); }
         static string Sinif(Durum d) { return d == Durum.Iyi ? "iyi" : d == Durum.Uyari ? "uyari" : d == Durum.Kotu ? "kotu" : d == Durum.Bilgi ? "bilgi" : ""; }
         static string Isaret(Durum d) { return d == Durum.Iyi ? "✓ " : d == Durum.Uyari ? "! " : d == Durum.Kotu ? "✕ " : ""; }
 
-        public static IEnumerable<Bolum> Secilen(bool gecmis, bool gizle) { return Bolumler.L.Where(b => b.Oku != null && (gecmis || b.Grup != "Geçmiş") && !(gizle && b.Kod == "dosya") && !(b.Kod == "karakutu" && !Kayitci.Var("karakutu")) && !(b.Kod == "sure" && !Kayitci.Var("sure"))); }
+        public static IEnumerable<Bolum> Secilen(bool gecmis, bool gizle) { return Bolumler.L.Where(b => b.Oku != null && b.Kod != "kayitlar" && (gecmis || b.Grup != "Geçmiş") && !(gizle && b.Kod == "dosya") && !(b.Kod == "karakutu" && !Kayitci.Var("karakutu")) && !(b.Kod == "sure" && !Kayitci.Var("sure"))); }
 
         // Üretilen dosyanın özeti: "kopyala" düğmesi ve metin raporunun başı
         public static string KisaOzet()
@@ -51,7 +65,7 @@ namespace PCRontgeni
                 {
                     var k = o as Kart; var t = o as Tablo;
                     if (k != null) { b.AppendLine("[" + k.Baslik + (string.IsNullOrEmpty(k.Alt) ? "" : " | " + k.Alt) + "]"); if (k.Oran >= 0) b.AppendLine("  " + k.OranYazi); foreach (var s in k.S) b.AppendLine("  " + Isaret(s.D) + s.Ad + ": " + (gizle && s.Gizli ? GIZ : s.Deger)); }
-                    else if (t != null) { b.AppendLine("[" + t.Baslik + "]"); if (t.Satirlar.Count == 0) b.AppendLine("  " + t.Bos); foreach (var r in t.Satirlar.Take(500)) b.AppendLine("  " + string.Join(" | ", r.Select(x => gizle && x.G && x.M != "" ? GIZ : x.M).ToArray())); if (t.Satirlar.Count > 500) b.AppendLine("  ... " + (t.Satirlar.Count - 500) + " satır daha"); }
+                    else if (t != null) { b.AppendLine("[" + t.Baslik + "]"); if (t.Satirlar.Count == 0) b.AppendLine("  " + t.Bos); foreach (var r in t.Satirlar.Take(500)) b.AppendLine("  " + string.Join(" | ", r.Select(x => (x.M != "" && !HucreGizli(x, gizle) ? Isaret(x.D) : "") + HucreMetni(x, gizle)).ToArray())); if (t.Satirlar.Count > 500) b.AppendLine("  ... " + (t.Satirlar.Count - 500) + " satır daha"); }
                 }
             }
             return b.ToString();
@@ -59,8 +73,9 @@ namespace PCRontgeni
 
         public static string Csv(Tablo t, bool gizle = false)
         {
-            Func<string, string> q = s => { s = s ?? ""; if (s.Length > 0 && "=+-@".IndexOf(s[0]) >= 0) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; };
-            var b = new StringBuilder(); b.AppendLine(string.Join(";", t.Kolon.Select(q).ToArray())); foreach (var r in t.Satirlar) b.AppendLine(string.Join(";", r.Select(x => q(gizle && x.G && x.M != "" ? GIZ : x.M)).ToArray())); return b.ToString();
+            // Excel formül olarak yorumlamasın: = + - @ ve sekme / satır başıyla başlayan hücreler metne çevrilir
+            Func<string, string> q = s => { s = s ?? ""; if (s.Length > 0 && "=+-@\t\r".IndexOf(s[0]) >= 0) s = "'" + s; return "\"" + s.Replace("\"", "\"\"") + "\""; };
+            var b = new StringBuilder(); b.AppendLine(string.Join(";", t.Kolon.Select(q).ToArray())); foreach (var r in t.Satirlar) b.AppendLine(string.Join(";", r.Select(x => q(HucreMetni(x, gizle))).ToArray())); return b.ToString();
         }
 
         static void GrafikYaz(StringBuilder b, Grafik g)
@@ -99,7 +114,8 @@ dl{display:grid;grid-template-columns:minmax(110px,42%) 1fr;gap:5px 12px;margin:
 .iyi{color:var(--iyi)}.uyari{color:var(--uy)}.kotu{color:var(--ko)}.giz{color:var(--i);font-style:italic}
 .tablo{background:var(--y);border:1px solid var(--c);border-radius:8px;margin-bottom:14px;overflow:auto;max-height:560px}.tablo h3{margin:0;padding:12px 16px 2px;font-size:16px}.tablo p{margin:0;padding:0 16px 10px;color:var(--i)}table{border-collapse:collapse;width:100%;font-size:13.5px}th{position:sticky;top:0;background:var(--y);text-align:left;color:var(--i);font-weight:600;box-shadow:0 1px var(--c)}th,td{padding:6px 16px;vertical-align:top}tr+tr td{border-top:1px solid var(--c)}
 figure{background:var(--y);border:1px solid var(--c);border-radius:8px;margin:0 0 14px;padding:14px 16px}figcaption{color:var(--i);margin-bottom:8px}figcaption b{color:var(--m)}svg{width:100%;height:auto;font:11px 'Segoe UI',sans-serif}svg text{fill:var(--i)}.iz{stroke:var(--c)}.cb,.nk{fill:var(--v)}.cz{fill:none;stroke:var(--v);stroke-width:2}
-@media(max-width:820px){.duz{grid-template-columns:1fr;padding:16px}nav{position:static;flex-flow:row wrap}.kartlar{grid-template-columns:1fr}}@media print{nav{display:none}.duz{display:block}.tablo{max-height:none;overflow:visible}section{break-inside:auto}}";
+@media(max-width:820px){.duz{grid-template-columns:1fr;padding:16px}nav{position:static;flex-flow:row wrap}.kartlar{grid-template-columns:1fr}}
+@media print{:root{--z:#fff;--y:#fff;--m:#000;--i:#444;--c:#aaa;--v:#2a62a8;--iyi:#0b6a1f;--uy:#7a4f00;--ko:#a01c20}body{background:#fff;color:#000;font-size:12.5px}header{background:#fff;color:#000;border-bottom:2px solid #000;padding:0 0 12px}header pre{color:#222}nav{display:none}.duz{display:block;padding:12px 0}.tablo{max-height:none;overflow:visible}th{position:static}section{break-inside:auto}.kart,figure{break-inside:avoid}.olc{border:1px solid #888}.olc i{background:#555}}";
 
         public static string Html(bool gizle, bool gecmis, Action<string> adim = null) { lock (kilit) { MaskeKur(gizle); try { return HtmlYaz(gizle, gecmis, adim); } finally { maske = null; } } }
         static string HtmlYaz(bool gizle, bool gecmis, Action<string> adim)
@@ -114,19 +130,53 @@ figure{background:var(--y);border:1px solid var(--c);border-radius:8px;margin:0 
                     var k = o as Kart; var t = o as Tablo; var g = o as Grafik; var n = o as Not;
                     if (k != null)
                     {
-                        if (!acik) { b.Append("<div class='kartlar'>"); acik = true; } b.Append("<div class='kart'><h3>" + H(k.Baslik) + "</h3>" + (string.IsNullOrEmpty(k.Alt) ? "" : "<small>" + H(k.Alt) + "</small>")); if (k.Oran >= 0) b.Append("<div class='olc'><i style='width:" + C(k.Oran * 100) + "%'></i></div><small>" + H(k.OranYazi) + "</small>"); b.Append("<dl>");
-                        foreach (var s in k.S) b.Append("<dt>" + H(s.Ad) + "</dt><dd class='" + (gizle && s.Gizli ? "giz" : Sinif(s.D)) + "'>" + (gizle && s.Gizli ? GIZ : H(Isaret(s.D) + s.Deger)) + "</dd>"); b.Append("</dl></div>");
+                        if (!acik) { b.Append("<div class='kartlar'>"); acik = true; } KartYaz(b, k, gizle);
                     }
                     else { kapat(); }
-                    if (n != null && string.IsNullOrEmpty(n.Eylem)) b.Append("<p class='" + Sinif(n.D) + "'>" + H(n.Metin) + "</p>"); if (g != null) GrafikYaz(b, g);
-                    if (t != null)
-                    {
-                        b.Append("<div class='tablo'><h3>" + H(t.Baslik) + "</h3><p>" + H(t.Satirlar.Count == 0 ? t.Bos : t.Aciklama) + "</p>"); if (t.Satirlar.Count > 0) { b.Append("<table><thead><tr>"); foreach (string x in t.Kolon) b.Append("<th>" + H(x) + "</th>"); b.Append("</tr></thead><tbody>"); foreach (var r in t.Satirlar.Take(1500)) { b.Append("<tr>"); foreach (var x in r) b.Append("<td class='" + (gizle && x.G && x.M != "" ? "giz" : Sinif(x.D)) + "'>" + (gizle && x.G && x.M != "" ? GIZ : H(x.M)) + "</td>"); b.Append("</tr>"); } b.Append("</tbody></table>"); if (t.Satirlar.Count > 1500) b.Append("<p>İlk 1.500 satır gösteriliyor, toplam " + t.Satirlar.Count.ToString("N0", Y.TR) + ".</p>"); } b.Append("</div>");
-                    }
+                    if (n != null && string.IsNullOrEmpty(n.Eylem)) b.Append("<p class='" + Sinif(n.D) + "'>" + H(Isaret(n.D) + n.Metin) + "</p>"); if (g != null) GrafikYaz(b, g);
+                    if (t != null) TabloYaz(b, t, gizle, 1500);
                 }
                 kapat(); b.Append("</section>");
             }
             b.Append("</main></div></body></html>"); return b.ToString();
+        }
+        static void TabloYaz(StringBuilder b, Tablo t, bool gizle, int enCok)
+        {
+            b.Append("<div class='tablo'><h3>" + H(t.Baslik) + "</h3><p>" + H(t.Satirlar.Count == 0 ? t.Bos : t.Aciklama) + "</p>"); if (t.Satirlar.Count > 0) { b.Append("<table><thead><tr>"); foreach (string x in t.Kolon) b.Append("<th>" + H(x) + "</th>"); b.Append("</tr></thead><tbody>"); foreach (var r in t.Satirlar.Take(enCok)) { b.Append("<tr>"); foreach (var x in r) { bool gz = HucreGizli(x, gizle); b.Append("<td class='" + (gz ? "giz" : Sinif(x.D)) + "'>" + (gz ? GIZ : H((x.M != "" ? Isaret(x.D) : "") + HucreMetni(x, gizle))) + "</td>"); } b.Append("</tr>"); } b.Append("</tbody></table>"); if (t.Satirlar.Count > enCok) b.Append("<p>İlk " + enCok.ToString("N0", Y.TR) + " satır gösteriliyor, toplam " + t.Satirlar.Count.ToString("N0", Y.TR) + ".</p>"); } b.Append("</div>");
+        }
+        static void KartYaz(StringBuilder b, Kart k, bool gizle)
+        {
+            b.Append("<div class='kart'><h3>" + H(k.Baslik) + "</h3>" + (string.IsNullOrEmpty(k.Alt) ? "" : "<small>" + H(k.Alt) + "</small>")); if (k.Oran >= 0) b.Append("<div class='olc'><i style='width:" + C(k.Oran * 100) + "%'></i></div><small>" + H(k.OranYazi) + "</small>"); b.Append("<dl>");
+            foreach (var s in k.S) b.Append("<dt>" + H(s.Ad) + "</dt><dd class='" + (gizle && s.Gizli ? "giz" : Sinif(s.D)) + "'>" + (gizle && s.Gizli ? GIZ : H(Isaret(s.D) + s.Deger)) + "</dd>"); b.Append("</dl></div>");
+        }
+
+        // ------------------------------------------------------------ satış / servis raporu
+        // Bilgisayarı satarken ya da servise verirken: yalnız parçalar, sağlıkları ve yükseltme bilgisi; tek sayfada yazdırılabilir
+        public static string Servis(bool gizle, bool kullanilmaz, Action<string> adim = null) { lock (kilit) { MaskeKur(gizle); try { return ServisYaz(gizle, adim); } finally { maske = null; } } }
+        static string ServisYaz(bool gizle, Action<string> adim)
+        {
+            var b = new StringBuilder(); b.Append("<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Bilgisayar durum raporu</title><style>" + CSS + " .duz{display:block;max-width:1000px} .ozet{background:var(--y);border:1px solid var(--c);border-radius:8px;padding:14px 18px;margin-bottom:14px}.ozet li{margin:3px 0}</style></head><body>");
+            b.Append("<header><h1>Bilgisayar durum raporu</h1>" + H(Y.Tarih(DateTime.Now)) + " · PC Röntgeni " + H(Y.Surum) + (gizle ? " · seri numaraları ve kişisel bilgiler gizlendi" : "") + "<pre>" + H(KisaOzet()) + "</pre></header><div class='duz'><main>");
+            if (!Y.Yonetici) b.Append("<p class='uyari'>! Disk çalışma saati ve kalan ömür yönetici izni olmadan okunamayabilir. Programı yönetici olarak açıp raporu yeniden alırsanız daha eksiksiz olur.</p>");
+            // kısa yükseltme ve aşınma özeti
+            var o = new List<string>(); var r = Veri.Ram.D;
+            if (r.Lehimli) o.Add("Bellek anakarta lehimli; yükseltilemez.");
+            else if (r.L.Count > 0) { var m = r.L[0]; int bos = Math.Max(0, r.Yuva - r.L.Count); o.Add("Bellek: " + Y.Boyut(r.Toplam) + ", " + r.L.Count + " modül" + (bos > 0 ? ", " + bos + " boş yuva" : ", boş yuva yok") + (r.EnCok > 0 ? ", anakartın bildirdiği üst sınır " + Y.Boyut(r.EnCok) : "") + ". Eklenecek modül: " + (m.Tur + " " + m.Bicim).Trim() + (m.Hiz > 0 ? ", " + m.Hiz.ToString("0") + " MT/s" : "") + "."); }
+            foreach (var d in Veri.Disk.D.Where(x => x.Veriyolu != "USB" && x.Veriyolu != "SD kart" && x.Tur != "Sanal disk")) { var p = new List<string>(); if (d.Omur.HasValue) p.Add("kalan ömür %" + d.Omur); if (d.Saat.HasValue) p.Add(d.Saat.Value.ToString("N0", Y.TR) + " saat çalışmış"); if (d.Yazilan.HasValue) p.Add(Y.SatisBoyut(d.Yazilan.Value) + " yazılmış"); if (d.AniKapanma.HasValue) p.Add(d.AniKapanma.Value.ToString("N0", Y.TR) + " ani güç kaybı"); o.Add("Disk: " + Y.SatisBoyut(d.Boyut) + " " + d.Tur + " " + d.Model + " — " + (d.D == Durum.Kotu ? "sorunlu" : d.D == Durum.Uyari ? "dikkat" : d.D == Durum.Iyi ? "sağlam" : "sağlık okunamadı") + (p.Count > 0 ? ", " + string.Join(", ", p.ToArray()) : "") + "."); }
+            foreach (var p in Veri.Bat.D.L) o.Add("Batarya: " + (p.Saglik >= 0 ? "sağlık %" + (p.Saglik * 100).ToString("0") : "sağlık bildirilmiyor") + (p.Dongu > 0 ? ", " + p.Dongu.ToString("N0", Y.TR) + " şarj döngüsü" : "") + (p.Uretim.HasValue ? ", üretim " + p.Uretim.Value.ToString("MM.yyyy") : "") + ".");
+            var gu = Veri.Guc.Hazir; if (gu != null) o.Add("Son 90 günde mavi ekran: " + gu.MaviEkran90 + ", son 30 günde beklenmedik kapanma: " + gu.Beklenmedik30 + ".");
+            int sorunlu = Veri.Aygit.D.Count(x => x.Var && x.Sorun != 0 && x.Sorun != 22 && x.Sorun != 45); o.Add(sorunlu == 0 ? "Aygıt yöneticisinde sorunlu parça yok." : "Aygıt yöneticisinde " + sorunlu + " sorunlu parça var.");
+            b.Append("<section><h2>Özet</h2><ul class='ozet'>"); foreach (string x in o) b.Append("<li>" + H(x) + "</li>"); b.Append("</ul></section>");
+            // bölümlerden seçilmiş içerik: kod, kart dışını da alsın mı
+            foreach (var x in new[] { Tuple.Create("saglik", false), Tuple.Create("cpu", false), Tuple.Create("ram", true), Tuple.Create("disk", true), Tuple.Create("batarya", false), Tuple.Create("ekran", false), Tuple.Create("anakart", false), Tuple.Create("windows", false) })
+            {
+                var bo = Bolumler.Bul(x.Item1); if (adim != null) adim(bo.Ad); List<object> ic; try { ic = x.Item1 == "saglik" ? Saglik.Kartlar(Saglik.Bulgular.D.Where(Saglik.Donanimsal)) : bo.Getir(); } catch { continue; }
+                b.Append("<section><h2>" + H(bo.Ad) + "</h2><div class='kartlar'>"); foreach (var k in ic.OfType<Kart>().Where(k => !(x.Item1 == "cpu" && k.Baslik == "Isı bölgeleri"))) KartYaz(b, k, gizle); b.Append("</div>");
+                if (x.Item2) { foreach (var n in ic.OfType<Not>().Where(n => string.IsNullOrEmpty(n.Eylem))) b.Append("<p class='" + Sinif(n.D) + "'>" + H(Isaret(n.D) + n.Metin) + "</p>"); foreach (var t in ic.OfType<Tablo>()) TabloYaz(b, t, gizle, 60); }
+                if (x.Item1 == "batarya") foreach (var g in ic.OfType<Grafik>()) GrafikYaz(b, g);
+                b.Append("</section>");
+            }
+            b.Append("<p class='ac'>Bu rapor bilgisayarın kendi bildirdiği değerlerden hazırlandı. Disk ve batarya değerleri üreticiye göre farklı ölçülebilir; ekran, klavye ve hoparlör gibi parçaları Testler sayfasından ayrıca deneyin.</p></main></div></body></html>"); return b.ToString();
         }
     }
 }

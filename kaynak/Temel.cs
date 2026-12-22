@@ -41,6 +41,7 @@ namespace PCRontgeni
         public IComparable S;
         public Durum D;
         public bool G;
+        public string GM;      // gizli raporda tümüyle silmek yerine gösterilecek hâli (örn. seri numarası çıkarılmış)
         public override string ToString() { return M ?? ""; }
         public static Hucre Tarih(DateTime? t) { return new Hucre { M = t.HasValue ? Y.Tarih(t.Value) : "", S = t.HasValue ? t.Value.Ticks : 0L }; }
         public static Hucre Gun(DateTime? t) { return new Hucre { M = t.HasValue ? t.Value.ToString("dd.MM.yyyy") : "", S = t.HasValue ? t.Value.Ticks : 0L }; }
@@ -153,7 +154,7 @@ namespace PCRontgeni
     {
         public static readonly CultureInfo TR = YapTR();
         static CultureInfo YapTR() { try { return new CultureInfo("tr-TR"); } catch { return CultureInfo.InvariantCulture; } }
-        public const string Surum = "1.1";
+        public const string Surum = "1.2";
         public static readonly bool Yonetici = YoneticiMi();
         static bool YoneticiMi()
         {
@@ -178,6 +179,26 @@ namespace PCRontgeni
             string s = DateTime.Now.ToString("HH:mm:ss ") + nerede + ": " + e.GetType().Name + " " + e.Message;
             lock (gk) { if (Hatalar.Count < 400) Hatalar.Add(s); }
         }
+        public static bool HataVar(Func<string, bool> f) { lock (gk) return Hatalar.Any(f); }
+        public static string[] HataListesi() { lock (gk) return Hatalar.ToArray(); }
+
+        // Aramada "intel" ile "Intel", "bios" ile "BIOS" eşleşsin: Türkçe kural i'yi yalnız İ ile eşler
+        public static bool Icerir(string s, string q) { return s != null && q != null && (TR.CompareInfo.IndexOf(s, q, CompareOptions.IgnoreCase) >= 0 || CultureInfo.InvariantCulture.CompareInfo.IndexOf(s, q, CompareOptions.IgnoreCase) >= 0); }
+        // Önce yan dosyaya yazıp diske indirir, sonra yerine koyar: elektrik kesilse de eski ya da yeni hali kalır
+        public static void GuvenliYaz(string f, IEnumerable<string> satirlar)
+        {
+            string g = f + ".yeni"; var b = new UTF8Encoding(false).GetBytes(string.Join("\r\n", satirlar.ToArray()) + "\r\n");
+            using (var s = new FileStream(g, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) { s.Write(b, 0, b.Length); s.Flush(true); }
+            if (File.Exists(f)) File.Replace(g, f, null); else File.Move(g, f);
+        }
+        // Büyüyen günlük dosyalarının son kısmını tutar
+        public static void Kirp(string f, long enCok)
+        {
+            try { var i = new FileInfo(f); if (!i.Exists || i.Length <= enCok) return; var l = File.ReadAllLines(f, Encoding.UTF8); var k = new List<string>(); long t = 0; for (int j = l.Length - 1; j >= 0 && t < enCok / 2; j--) { k.Add(l[j]); t += Encoding.UTF8.GetByteCount(l[j]) + 2; } k.Reverse(); GuvenliYaz(f, k); } catch (Exception e) { Gunluk("kırp " + Path.GetFileName(f), e); }
+        }
+        public static bool Win10 { get { return Yapi >= 10240; } }
+        // ms-settings: bağlantıları Windows 10'dan önce yok; orada Denetim Masası karşılığı açılır
+        public static void AyarAc(string ms, string eski) { if (Win10 || string.IsNullOrEmpty(eski)) Ac(ms); else { var p = eski.Split('|'); Ac(p[0], p.Length > 1 ? p[1] : ""); } }
 
         public static string Yazi(object o)
         {
