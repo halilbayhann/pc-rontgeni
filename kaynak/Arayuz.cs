@@ -68,11 +68,22 @@ namespace PCRontgeni
 
         // Yakınlaştırma: bütün pencereler aynı ölçeği paylaşır (%80–%160)
         static ScaleTransform olcek; public static event Action OlcekDegisti;
-        public static ScaleTransform Olcek { get { return olcek ?? (olcek = new ScaleTransform(1, 1)); } }      // ilk kez arayüz iş parçacığında oluşur
-        public static void OlcekBaslat() { double o; if (double.TryParse(Ayar.Al("olcek"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out o)) OlcekKoy(o, false); }
+        // ilk kez arayüz iş parçacığında oluşur; açılır liste ve ipucu gibi ayrı pencereler de Stil.xaml'deki "Olcek" kaynağıyla aynı ölçeği alır
+        // (kaynak sözlüğüne konan nesne dondurulduğu için oraya her değişimde yeni bir kopya yazılır)
+        public static ScaleTransform Olcek { get { if (olcek == null) { olcek = new ScaleTransform(1, 1); KaynakOlcek(); } return olcek; } }
+        static void KaynakOlcek() { var k = new ScaleTransform(olcek.ScaleX, olcek.ScaleY); k.Freeze(); Application.Current.Resources["Olcek"] = k; }
+        // Ctrl + / − / 0: ana pencere ve test pencereleri
+        public static bool OlcekTus(KeyEventArgs e)
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control) return false;
+            if (e.Key == Key.OemPlus || e.Key == Key.Add) OlcekKoy(Olcek.ScaleX + 0.1); else if (e.Key == Key.OemMinus || e.Key == Key.Subtract) OlcekKoy(Olcek.ScaleX - 0.1); else if (e.Key == Key.D0 || e.Key == Key.NumPad0) OlcekKoy(1); else return false;
+            return e.Handled = true;
+        }
+        public static void OlcekTeker(MouseWheelEventArgs e) { if (Keyboard.Modifiers != ModifierKeys.Control) return; OlcekKoy(Olcek.ScaleX + (e.Delta > 0 ? 0.1 : -0.1)); e.Handled = true; }
+        public static void OlcekBaslat() { double o; var ilk = Olcek; if (double.TryParse(Ayar.Al("olcek"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out o)) OlcekKoy(o, false); }
         public static void OlcekKoy(double o, bool kaydet = true)
         {
-            o = Math.Round(Math.Max(0.8, Math.Min(1.6, o)) * 10) / 10; if (o == Olcek.ScaleX) return; Olcek.ScaleX = Olcek.ScaleY = o;
+            o = Math.Round(Math.Max(0.8, Math.Min(1.6, o)) * 10) / 10; if (o == Olcek.ScaleX) return; Olcek.ScaleX = Olcek.ScaleY = o; KaynakOlcek();
             if (kaydet) Ayar.Koy("olcek", o.ToString(System.Globalization.CultureInfo.InvariantCulture)); if (OlcekDegisti != null) OlcekDegisti();
         }
         // Ölçekli yazı "Display" kipinde bulanıklaşır
@@ -225,12 +236,12 @@ namespace PCRontgeni
             var sag = new DockPanel(); Grid.SetColumn(sag, 1); var bd = new DockPanel { Margin = new Thickness(28, 18, 24, 12) }; yenile = Arayuz.Dugme("Yenile", () => Yenile()); yenile.ToolTip = "Bu bölümü yeniden oku (F5)"; yenile.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(yenile, Dock.Right); bd.Children.Add(yenile);
             var bs = new StackPanel(); baslik = new TextBlock { FontFamily = Arayuz.Baslik, FontSize = 25, FontWeight = FontWeights.SemiBold }; aciklama = Arayuz.Yazi("", 14, "Ikincil"); bs.Children.Add(baslik); bs.Children.Add(aciklama); bd.Children.Add(bs); DockPanel.SetDock(bd, Dock.Top); sag.Children.Add(bd);
             kaydir = new ScrollViewer { Content = icerik, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false, Padding = new Thickness(28, 0, 16, 24) }; sag.Children.Add(kaydir); kok.Children.Add(sag); kok.LayoutTransform = Arayuz.Olcek; Content = kok;
-            PreviewMouseWheel += (s, e) => { if (Keyboard.Modifiers != ModifierKeys.Control) return; Arayuz.OlcekKoy(Arayuz.Olcek.ScaleX + (e.Delta > 0 ? 0.1 : -0.1)); e.Handled = true; };
+            PreviewMouseWheel += (s, e) => Arayuz.OlcekTeker(e);
 
             var gec = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) }; gec.Tick += (s, e) => { gec.Stop(); Ara(ara.Text.Trim()); }; ara.TextChanged += (s, e) => { gec.Stop(); gec.Start(); };
             ara.KeyDown += (s, e) => { if (e.Key != Key.Enter) return; gec.Stop(); Ara(ara.Text.Trim()); if (ilkSonuc != null) ilkSonuc(); e.Handled = true; };      // Enter: ilk sonuca git
             SourceInitialized += (s, e) => Arayuz.BaslikRengi(this); Arayuz.TemaDegisti += () => Arayuz.BaslikRengi(this);
-            PreviewKeyDown += (s, e) => { bool ctrl = Keyboard.Modifiers == ModifierKeys.Control; if (ctrl && (e.Key == Key.OemPlus || e.Key == Key.Add)) { Arayuz.OlcekKoy(Arayuz.Olcek.ScaleX + 0.1); e.Handled = true; } else if (ctrl && (e.Key == Key.OemMinus || e.Key == Key.Subtract)) { Arayuz.OlcekKoy(Arayuz.Olcek.ScaleX - 0.1); e.Handled = true; } else if (ctrl && (e.Key == Key.D0 || e.Key == Key.NumPad0)) { Arayuz.OlcekKoy(1); e.Handled = true; } else if (e.Key == Key.F5) { Yenile(); e.Handled = true; } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { ara.Focus(); ara.SelectAll(); e.Handled = true; } else if (e.Key == Key.Escape && ara.Text != "") { ara.Text = ""; e.Handled = true; } };
+            PreviewKeyDown += (s, e) => { if (Arayuz.OlcekTus(e)) return; if (e.Key == Key.F5) { Yenile(); e.Handled = true; } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { ara.Focus(); ara.SelectAll(); e.Handled = true; } else if (e.Key == Key.Escape && ara.Text != "") { ara.Text = ""; e.Handled = true; } };
             Closing += (s, e) => { if (!GercektenKapat && ArkaPlan.Gerek) { e.Cancel = true; Hide(); Program.PencereGorunur = false; icerik.Content = null; canli = null; Film = null; Nobetci.GizlendiBildir(); } };
             Closed += (s, e) => { dur = true; Application.Current.Shutdown(); };
             Loaded += (s, e) => Basla();
@@ -294,7 +305,8 @@ namespace PCRontgeni
         void Goster(string kod, bool gecis)
         {
             var b = Bolumler.Bul(kod); baslik.Text = b.Ad; aciklama.Text = b.Aciklama; aciklama.Visibility = b.Aciklama == "" ? Visibility.Collapsed : Visibility.Visible; yenile.Visibility = kod == "canli" || kod == "araclar" || kod == "rapor" || kod == "hizlandir" || kod == "agtara" || kod == "kayitlar" ? Visibility.Collapsed : Visibility.Visible; DugmeDurum();
-            canli = null; if (kod != "ozet") Film = null; if (gecis && (kod == "karakutu" || kod == "sure")) b.Icerik = null;      // kayıt sürdüğü için her açılışta yeniden oku
+            canli = null; if (kod != "ozet") Film = null; if (gecis && (kod == "karakutu" || kod == "sure" || kod == "kayitlar")) b.Icerik = null;      // kayıt sürdüğü için her açılışta yeniden oku
+            if (gecis && kod == "yavas" && b.Icerik != null && DateTime.Now - NedenYavas.Son > TimeSpan.FromMinutes(2)) b.Icerik = null;      // anlık ölçüm bayatlamasın
             if (kod == "ozet") { if (VeriHazir) { var s = Veri.Sis.D; baslik.Text = (s.Uretici + " " + s.Model).Trim() == "" ? "Özet" : (s.Uretici + " " + s.Model).Trim(); } icerik.Content = Sayfalar.Ozet(this); }
             else if (kod == "canli") { canli = new CanliSayfa(); icerik.Content = canli; } else if (kod == "araclar") icerik.Content = Sayfalar.Araclar(this); else if (kod == "rapor") icerik.Content = Sayfalar.RaporSayfa(this); else if (kod == "hizlandir") icerik.Content = HizlandirSayfa.Yap(this); else if (kod == "agtara") icerik.Content = AgSayfa.Yap(this); else if (b.Icerik == null) { Oku(b, false); return; } else icerik.Content = Sayfa(b);
             double k; kaydir.ScrollToVerticalOffset(gecis && konum.TryGetValue(kod, out k) ? k : gecis ? 0 : kaydir.VerticalOffset);

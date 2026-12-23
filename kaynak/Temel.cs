@@ -154,7 +154,7 @@ namespace PCRontgeni
     {
         public static readonly CultureInfo TR = YapTR();
         static CultureInfo YapTR() { try { return new CultureInfo("tr-TR"); } catch { return CultureInfo.InvariantCulture; } }
-        public const string Surum = "1.2";
+        public const string Surum = "1.2.1";      // Program.cs'teki AssemblyVersion ile birlikte değişir
         public static readonly bool Yonetici = YoneticiMi();
         static bool YoneticiMi()
         {

@@ -41,7 +41,7 @@ namespace PCRontgeni
         static string Sinif(Durum d) { return d == Durum.Iyi ? "iyi" : d == Durum.Uyari ? "uyari" : d == Durum.Kotu ? "kotu" : d == Durum.Bilgi ? "bilgi" : ""; }
         static string Isaret(Durum d) { return d == Durum.Iyi ? "✓ " : d == Durum.Uyari ? "! " : d == Durum.Kotu ? "✕ " : ""; }
 
-        public static IEnumerable<Bolum> Secilen(bool gecmis, bool gizle) { return Bolumler.L.Where(b => b.Oku != null && b.Kod != "kayitlar" && (gecmis || b.Grup != "Geçmiş") && !(gizle && b.Kod == "dosya") && !(b.Kod == "karakutu" && !Kayitci.Var("karakutu")) && !(b.Kod == "sure" && !Kayitci.Var("sure"))); }
+        public static IEnumerable<Bolum> Secilen(bool gecmis, bool gizle) { return Bolumler.L.Where(b => b.Oku != null && b.Kod != "kayitlar" && !(gizle && b.Kod == "yavas") && (gecmis || b.Grup != "Geçmiş") && !(gizle && b.Kod == "dosya") && !(b.Kod == "karakutu" && !Kayitci.Var("karakutu")) && !(b.Kod == "sure" && !Kayitci.Var("sure"))); }
 
         // Üretilen dosyanın özeti: "kopyala" düğmesi ve metin raporunun başı
         public static string KisaOzet()

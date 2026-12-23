@@ -17,7 +17,9 @@ namespace PCRontgeni
     static class NedenYavas
     {
         class Adim { public int Puan; public Durum D; public string Baslik, Neden, Oneri, Dugme, Eylem; }
-        static readonly HashSet<string> Sistem = new HashSet<string>(new[] { "Idle", "System", "Registry", "Memory Compression", "MemCompression", "Secure System", "smss", "csrss", "wininit", "services", "lsass", "fontdrvhost", "dwm", "svchost", "WmiPrvSE" }, StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> Sistem = new HashSet<string>(new[] { "Idle", "System", "Registry", "Memory Compression", "MemCompression", "Secure System", "smss", "csrss", "wininit", "services", "lsass", "fontdrvhost", "dwm" }, StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> Hizmet = new HashSet<string>(new[] { "svchost", "WmiPrvSE", "TiWorker", "TrustedInstaller", "MsMpEng", "SearchIndexer" }, StringComparer.OrdinalIgnoreCase);
+        public static DateTime Son;      // son ölçümün zamanı: sayfaya yeniden girilince eskiyse yeniden ölçülür
         static string Liste(IEnumerable<KeyValuePair<string, double>> l, Func<double, string> b) { return string.Join(", ", l.Select(x => x.Key + " " + b(x.Value)).ToArray()); }
 
         public static List<object> Bolum()
@@ -27,19 +29,23 @@ namespace PCRontgeni
             var m = new Win32.MEMORYSTATUSEX(); Win32.GlobalMemoryStatusEx(m); var r = Veri.Ram.D;
 
             // 1,2 saniyelik örnek: program başına işlemci payı, bellekte duran ve ayrılan bellek
-            var cpu = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); var ws = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); var ozel = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); double topCpu = 0;
+            var cpu = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); var ws = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); var ozel = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase); double topCpu = 0, sistemCpu = -1;
             dene("örnek", () =>
             {
                 int ben; using (var bu = Process.GetCurrentProcess()) ben = bu.Id; var once = new Dictionary<int, TimeSpan>(); foreach (var p in Process.GetProcesses()) try { once[p.Id] = p.TotalProcessorTime; } catch { } finally { p.Dispose(); }
+                // toplam yük Windows'un kendi sayacından: izin yüzünden okunamayan sistem programları da içinde
+                long b0, c0, k0, b1, c1, k1; bool s0 = Win32.GetSystemTimes(out b0, out c0, out k0);
                 var sw = Stopwatch.StartNew(); Thread.Sleep(1200); double pay = sw.Elapsed.TotalMilliseconds * Environment.ProcessorCount;
+                if (s0 && Win32.GetSystemTimes(out b1, out c1, out k1)) { double top = (c1 - c0) + (k1 - k0); if (top > 0) sistemCpu = Math.Max(0, Math.Min(100, 100 * (1 - (b1 - b0) / top))); }
                 foreach (var p in Process.GetProcesses()) try
                     {
-                        string ad = p.ProcessName; if (p.Id == 0 || p.Id == ben || Sistem.Contains(ad)) continue; double v;
+                        string ad = p.ProcessName; if (p.Id == 0 || p.Id == ben || Sistem.Contains(ad)) continue; if (Hizmet.Contains(ad)) ad = "Windows hizmetleri"; double v;
                         ws.TryGetValue(ad, out v); ws[ad] = v + p.WorkingSet64; ozel.TryGetValue(ad, out v); ozel[ad] = v + p.PrivateMemorySize64;
                         TimeSpan t0; if (once.TryGetValue(p.Id, out t0)) { double c = Math.Max(0, (p.TotalProcessorTime - t0).TotalMilliseconds / pay * 100); cpu.TryGetValue(ad, out v); cpu[ad] = v + c; topCpu += c; }
                     }
                     catch { }
                     finally { p.Dispose(); }
+                if (sistemCpu >= 0) topCpu = sistemCpu;
             });
             Func<double, string> yz = v => "%" + v.ToString("0"); Func<double, string> by = v => Y.Boyut(v);
 
@@ -54,15 +60,16 @@ namespace PCRontgeni
             dene("bellek", () =>
             {
                 var ust = ws.OrderByDescending(x => x.Value).Take(3).ToList(); bool eklenir = !r.Lehimli && r.Yuva > r.L.Count && !Veri.Sis.D.Sanal;
-                if (m.Yuk >= 85) ek(80 + (int)m.Yuk - 85, m.Yuk >= 92 ? Durum.Kotu : Durum.Uyari, "Bellek dolu (%" + m.Yuk + ")", "Boş bellek kalmayınca Windows diske yazmaya başlar ve her şey yavaşlar." + (ust.Count > 0 ? " En çok kullananlar: " + Liste(ust, by) + "." : ""), "Kullanmadığınız programları ve tarayıcı sekmelerini kapatın." + (r.Toplam < 15e9 && eklenir ? " Kalıcı çözüm bellek eklemek; boş yuva var." : ""), "Canlı izleme", "bolum:canli");
+                if (m.Yuk >= Saglik.BELLEK_DOLU) ek(80 + (int)m.Yuk - Saglik.BELLEK_DOLU, m.Yuk >= 92 ? Durum.Kotu : Durum.Uyari, "Bellek dolu (%" + m.Yuk + ")", "Boş bellek kalmayınca Windows diske yazmaya başlar ve her şey yavaşlar." + (ust.Count > 0 ? " En çok kullananlar: " + Liste(ust, by) + "." : ""), "Kullanmadığınız programları ve tarayıcı sekmelerini kapatın." + (r.Toplam < 15e9 && eklenir ? " Kalıcı çözüm bellek eklemek; boş yuva var." : ""), "Canlı izleme", "bolum:canli");
                 else if (r.Toplam < 7.5 * 1073741824.0) ek(55, r.Toplam < 5 * 1073741824.0 ? Durum.Uyari : Durum.Bilgi, "Bellek az: " + Y.Boyut(r.Toplam), "Bugünkü tarayıcılar tek başına 2–3 GB kullanabiliyor. Şu an %" + m.Yuk + " dolu.", r.Lehimli ? "Bu bilgisayarda bellek anakarta lehimli, eklenemez; aynı anda az program açın." : eklenir ? "Bellek eklemek en ucuz hızlandırmadır; boş yuva var." : "Bellek eklemek ya da modülü büyüğüyle değiştirmek işe yarar.", "Bellek", "bolum:ram");
                 // çok ayırıp az kullanan program: uzun süre açık kalınca biriken bellek (sızıntı)
                 foreach (var x in ozel.Where(x => x.Value > 1.5e9).OrderByDescending(x => x.Value).Take(2)) { double w; ws.TryGetValue(x.Key, out w); if (x.Value > w * 8) ek(50, Durum.Bilgi, x.Key + " çok bellek ayırmış", x.Key + " şu an " + Y.Boyut(w) + " bellekte duruyor ama " + Y.Boyut(x.Value) + " ayırmış. Uzun süre açık kalan programlarda olur (bellek sızıntısı); bu ayrılan kısım sayfa dosyasını ve diski meşgul eder.", "Programı kapatıp yeniden açın.", "Canlı izleme", "bolum:canli"); }
             });
             dene("işlemci", () =>
             {
-                var ust = cpu.Where(x => x.Value >= 3).OrderByDescending(x => x.Value).Take(3).ToList();
-                if (topCpu >= 80) ek(75, Durum.Uyari, "İşlemci tam yükte (%" + Math.Min(100, topCpu).ToString("0") + ")", ust.Count > 0 ? "En çok kullananlar: " + Liste(ust, yz) + "." : "", "Bu programlar bir iş yapıyor olabilir (güncelleme, virüs taraması, dizinleme); birkaç dakika bekleyin. Sürekli böyleyse programı kapatın ya da güncelleyin.", "Canlı izleme", "bolum:canli");
+                var ust = cpu.Where(x => x.Value >= 3).OrderByDescending(x => x.Value).Take(3).ToList(); double gorulen = cpu.Values.Sum();
+                string kim = (ust.Count > 0 ? "En çok kullananlar: " + Liste(ust, yz) + "." : "") + (topCpu - gorulen > 25 && !Y.Yonetici ? " Yükün bir kısmı, yönetici izni olmadan adı okunamayan sistem programlarından geliyor; yönetici olarak açarsanız görünür." : "");
+                if (topCpu >= 80) ek(75, Durum.Uyari, "İşlemci tam yükte (%" + Math.Min(100, topCpu).ToString("0") + ")", kim.Trim(), "Bu programlar bir iş yapıyor olabilir (güncelleme, virüs taraması, dizinleme); birkaç dakika bekleyin. Sürekli böyleyse programı kapatın ya da güncelleyin.", "Canlı izleme", "bolum:canli");
                 else if (ust.Count > 0 && ust[0].Value >= 25) ek(45, Durum.Bilgi, ust[0].Key + " işlemciyi meşgul ediyor (%" + ust[0].Value.ToString("0") + ")", "Ölçüm anında işlemcinin en çok bu programa çalıştığı görüldü.", "Bir iş yapmıyorsa kapatıp yeniden açın.", "Canlı izleme", "bolum:canli");
             });
             dene("ısı", () => { var i = Donanim.Isilar(); if (i.Count == 0) return; double en = i.Max(x => x.Value); if (en >= 85) ek(60, en >= 90 ? Durum.Uyari : Durum.Bilgi, "Bilgisayar ısınıyor (" + en + " °C)", "Isınan işlemci kendini korumak için yavaşlar.", "Fan ve hava kanallarını temizletin; dizüstünü düz ve sert bir yüzeyde kullanın.", "İşlemci", "bolum:cpu"); });
@@ -72,7 +79,7 @@ namespace PCRontgeni
                 if (g.Equals("a1841308-3541-4fab-bc81-f71556f20b4a", StringComparison.OrdinalIgnoreCase)) ek(50, Durum.Uyari, "Güç tasarrufu planı seçili", "Bu plan işlemciyi bilerek yavaş çalıştırır.", "Güç Seçenekleri'nden \"Dengeli\" planı seçin.", "Güç Seçenekleri", "ac:powercfg.cpl");
             });
             dene("antivirüs", () => { var av = Saglik.Antivirusler(); if (av != null && av.Count(x => x.Item2) >= 2) ek(55, Durum.Uyari, "İki antivirüs birlikte çalışıyor", string.Join(", ", av.Where(x => x.Item2).Select(x => x.Item1).ToArray()) + " aynı anda açık. Her dosyayı ikisi de tarar.", "Birini kaldırın. Windows Güvenliği tek başına yeterlidir.", "Güvenlik", "bolum:guvenlik"); });
-            dene("başlangıç", () => { int n = Gecmis.Baslangiclar().Count(x => x.Acik); if (n > 8) ek(35 + n, n > 15 ? Durum.Uyari : Durum.Bilgi, "Windows ile " + n + " program açılıyor", "Her biri açılışta disk ve bellekten pay alır, çoğu arka planda çalışmayı sürdürür.", "Gereksizleri kapatın; kapattığınız program silinmez.", "Hızlandır", "bolum:hizlandir"); });
+            dene("başlangıç", () => { int n = Gecmis.Baslangiclar().Count(x => x.Acik); if (n > Saglik.BASLANGIC_COK) ek(35 + n, n > 15 ? Durum.Uyari : Durum.Bilgi, "Windows ile " + n + " program açılıyor", "Her biri açılışta disk ve bellekten pay alır, çoğu arka planda çalışmayı sürdürür.", "Gereksizleri kapatın; kapattığınız program silinmez.", "Hızlandır", "bolum:hizlandir"); });
             dene("açık kalma", () =>
             {
                 double gun = Win32.GetTickCount64() / 86400000.0; bool hizli = Y.RegL(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled") == 1;
@@ -82,7 +89,7 @@ namespace PCRontgeni
             });
             dene("çökme", () => { var g = Veri.Guc.D; if (g.MaviEkran90 > 0) ek(30, Durum.Bilgi, "Son 90 günde " + g.MaviEkran90 + " mavi ekran", "Mavi ekran çoğunlukla sürücü ya da donanım sorunudur; aynı sorun donmalara da yol açabilir.", "Ayrıntısı ve olası nedeni Çökme ve hatalar bölümünde.", "Çökme ve hatalar", "bolum:hata"); });
 
-            var l = new List<object>(); l.Add(new Not { Metin = "Ölçüm birkaç saniyelik anlık durumdur: " + DateTime.Now.ToString("HH:mm") + ". Yavaşlık sırasında bu sayfayı yeniden açarsanız (F5) o anki nedenler görünür." });
+            Son = DateTime.Now; var l = new List<object>(); l.Add(new Not { Metin = "Ölçüm birkaç saniyelik anlık durumdur: " + DateTime.Now.ToString("HH:mm") + ". Yavaşlık sırasında Yenile'ye (F5) basarsanız o anki nedenler görünür; sayfaya iki dakikadan sonra yeniden girince de kendiliğinden yeniden ölçülür." });
             foreach (var x in a.OrderByDescending(x => x.Puan))
             {
                 var k = new Kart(x.Baslik) { D = x.D }; k.Ekle("Neden", x.Neden, x.D == Durum.Kotu ? Durum.Kotu : x.D == Durum.Uyari ? Durum.Uyari : Durum.Yok).Ekle("Ne yapmalı", x.Oneri); if (x.Eylem != null) k.Dugme(x.Dugme, x.Eylem); l.Add(k);
@@ -125,6 +132,7 @@ namespace PCRontgeni
         {
             var l = new List<object>(); string v = Y.VeriKlasoru;
             l.Add(new Not { Metin = "PC Röntgeni yalnız bu bilgisayara yazar, hiçbir kaydı internete göndermez. Bütün kayıtlar şu klasörde: " + v.Replace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "%LOCALAPPDATA%"), Dugme = Directory.Exists(v) ? "Klasörü aç" : null, Eylem = Directory.Exists(v) ? "ac:" + v : null });
+            if (Program.BaskaHesap) l.Add(new Not { D = Durum.Uyari, Metin = "Bu pencere yönetici izni veren başka bir hesapla (" + Environment.UserName + ") açıldı. Aşağıdakiler o hesabın kayıtlarıdır; burada sildikleriniz kendi hesabınızın kayıtlarını silmez. Kendi kayıtlarınız için programı kendi hesabınızla açın." });
             foreach (var k in Liste())
             {
                 var o = Olc(k); var kt = new Kart(k.Ad, k.Durum_); kt.Ekle("Ne yazılır", k.Ne).Ekle("Saklama", k.Saklama);
@@ -138,7 +146,9 @@ namespace PCRontgeni
         }
         static bool Sor(string s) { return MessageBox.Show(s, "Kayıt merkezi", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes; }
         static void SilYol(Kayit k) { if (k.Klasor) { if (Directory.Exists(k.Yol)) Directory.Delete(k.Yol, true); } else if (File.Exists(k.Yol)) File.Delete(k.Yol); }
-        static void Tazele() { foreach (string k in new[] { "karakutu", "sure", "karne", "disk", "kayitlar" }) { var b = Bolumler.L.FirstOrDefault(x => x.Kod == k); if (b != null) b.Icerik = null; } }
+        // Ayarlar silinince açık pencere de varsayılan görünüme dönsün
+        static void GorunumSifirla() { Arayuz.OlcekKoy(1, false); Arayuz.TemaBaslat(); }
+        static void Tazele() { AgSayfa.Unut(); foreach (string k in new[] { "karakutu", "sure", "karne", "disk", "kayitlar" }) { var b = Bolumler.L.FirstOrDefault(x => x.Kod == k); if (b != null) b.Icerik = null; } }
         // Eylem: kayıt kodu, "aygit-ac" / "aygit-kapat", "baslangic" ya da "hepsi". Bir şey değiştiyse true.
         public static bool Sil(string kod)
         {
@@ -151,11 +161,11 @@ namespace PCRontgeni
                     if (!Sor("Bütün kayıtlar kapatılıp silinsin mi?\n\n• Kara kutu, ekran süresi ve ağ izleme kapanır\n• " + Y.VeriKlasoru.Replace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "%LOCALAPPDATA%") + " klasörü silinir\n• Windows başlangıç kaydı kaldırılır\n\nBu işlem geri alınamaz.")) return false;
                     ArkaPlan.HepsiniKapat(); EkranSuresi.Sifirla(); Ayar.Sifirla(); Exception son = null;
                     for (int i = 0; i < 3; i++) try { if (Directory.Exists(Y.VeriKlasoru)) Directory.Delete(Y.VeriKlasoru, true); son = null; break; } catch (Exception e) { son = e; Thread.Sleep(400); }
-                    Tazele(); Arayuz.Bildir(son == null ? "Bütün kayıtlar silindi." : "Kayıtların çoğu silindi; bazı dosyalar kullanımda olduğu için kaldı: " + son.Message); return true;
+                    GorunumSifirla(); Tazele(); Arayuz.Bildir(son == null ? "Bütün kayıtlar silindi." : "Kayıtların çoğu silindi; bazı dosyalar kullanımda olduğu için kaldı: " + son.Message); return true;
                 }
                 var k = Liste().FirstOrDefault(x => x.Kod == kod); if (k == null) return false;
                 if (!Sor(k.Ad + (k.Kod == "ayar" ? " sıfırlansın mı?\n\nTema, yazı boyutu ve açtığınız kayıtlar varsayılana döner." : " kayıtları silinsin mi?\n\nBu işlem geri alınamaz."))) return false;
-                if (k.Kod == "ayar") { ArkaPlan.HepsiniKapat(); Ayar.Sifirla(); } else SilYol(k);
+                if (k.Kod == "ayar") { ArkaPlan.HepsiniKapat(); Ayar.Sifirla(); GorunumSifirla(); } else SilYol(k);
                 if (k.Kod == "sure") EkranSuresi.Sifirla(); Tazele(); return true;
             }
             catch (Exception e) { Arayuz.Bildir("Silinemedi: " + e.Message); Tazele(); return true; }

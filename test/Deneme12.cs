@@ -72,6 +72,13 @@ namespace PCRontgeni
                 Say(yaz, "yüksek karşıtlık: siyah zemin, beyaz yazı", Arayuz.SistemKarsit || (z.Color == Colors.Black && y.Color == Colors.White && Arayuz.Koyu), z.Color + " " + y.Color); Arayuz.TemaSec(once);
                 double o = Arayuz.Olcek.ScaleX; Arayuz.OlcekKoy(5, false); Say(yaz, "yakınlaştırma en çok %160", Arayuz.Olcek.ScaleX == 1.6); Arayuz.OlcekKoy(.1, false); Say(yaz, "en az %80", Arayuz.Olcek.ScaleX == .8); Arayuz.OlcekKoy(1.25, false); Say(yaz, "onda bire yuvarlanır", Math.Abs(Arayuz.Olcek.ScaleX - 1.3) < 1e-9 || Math.Abs(Arayuz.Olcek.ScaleX - 1.2) < 1e-9, Arayuz.Olcek.ScaleX.ToString()); Arayuz.OlcekKoy(o, false);
             });
+            Dene(yaz, "1.2.1", () =>
+            {
+                Say(yaz, "gizli raporda 'Neden yavaş?' yok, açık raporda var", !Rapor.Secilen(false, true).Any(b => b.Kod == "yavas") && Rapor.Secilen(false, false).Any(b => b.Kod == "yavas"));
+                var v = typeof(Deneme12).Assembly.GetName().Version; Say(yaz, "dosya sürümü program sürümüyle aynı", (v.Major + "." + v.Minor + "." + v.Build).StartsWith(Y.Surum) || Y.Surum == v.Major + "." + v.Minor, v + " / " + Y.Surum);
+                Say(yaz, "eşikler ortak", Saglik.BELLEK_DOLU == 90 && Saglik.BASLANGIC_COK == 10); Say(yaz, "ölçek kaynağı açılır listeler için tanımlı", ((ScaleTransform)Application.Current.Resources["Olcek"]).ScaleX == Arayuz.Olcek.ScaleX);
+                var l = NedenYavas.Bolum(); Say(yaz, "neden yavaş ölçüm zamanı tutuluyor", DateTime.Now - NedenYavas.Son < TimeSpan.FromSeconds(30));
+            });
             yaz("SONUÇ 1.2: " + iyi + " tamam, " + kotu + " hata");
         }
 

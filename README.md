@@ -62,6 +62,7 @@ Görünüm: açık, koyu ve yüksek karşıtlık renkleri; Windows'ta yüksek ka
   - Takılan aygıtlar günlüğü: program açıkken takılıp çıkarılan aygıtlar, en çok 1 MB. Kayıt merkezinden kapatılabilir.
   - Test sonuçları ve programın kendi hata günlüğü (en çok 512 KB).
 - Kayıtlı Wi-Fi şifreleri ve tarayıcı geçmişi bilerek gösterilmez.
+- Gizli rapora "Neden yavaş?" bölümü (çalışan programların adları) girmez.
 - Gizli raporda bilgisayar ve kullanıcı adı, Wi-Fi adları, MAC ve IP adresleri, seri numaraları, sürücü etiketleri, ağ yolları ve sizin eklediğiniz sözcükler gizlenir.
 - Temizlikte hiçbir kutu işaretli gelmez, onay sorulmadan dosya silinmez. Geçici klasör yanlış bir yeri gösteriyorsa (sürücü kökü, kullanıcı klasörü…) temizlik yapılmaz.
 
@@ -81,6 +82,10 @@ Komut satırından rapor (çıkış kodu, okuma hatası sayısıdır; 0 ise her 
 "PC Röntgeni.exe" --rapor rapor.html --gizle --gecmis
 "PC Röntgeni.exe" --rapor servis.html --servis --gizle
 ```
+
+## Lisans
+
+[MIT](LICENSE): kodu dilediğiniz gibi kullanabilir, değiştirebilir ve dağıtabilirsiniz; telif notunu korumanız yeterli. Program olduğu gibi sunulur, garanti verilmez.
 
 ## Üçüncü taraf verisi
 

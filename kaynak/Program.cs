@@ -13,8 +13,8 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("PC Röntgeni")]
 [assembly: AssemblyProduct("PC Röntgeni")]
 [assembly: AssemblyDescription("Bilgisayarın parçaları, sağlığı ve geçmişi")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace PCRontgeni
 {
@@ -59,6 +59,9 @@ namespace PCRontgeni
         static void AcilisTemizligi()
         {
             try { Thread.Sleep(15000); Kayitci.Temizle(); Srum.ArtikSil(); Y.Kirp(Path.Combine(Y.VeriKlasoru, "hata.txt"), 512 * 1024); Y.Kirp(Nobetci.Dosya, 1024 * 1024); } catch (Exception e) { Y.Gunluk("açılış temizliği", e); }
+            // Disk geçmişi: pencere hiç açılmasa da (yalnız simgede çalışırken) günde bir satır düşsün
+            // Diskler yalnız gün değişince yeniden okunur (uyuyan diski boşuna uyandırmamak için)
+            for (var gun = DateTime.MinValue; ; Thread.Sleep(TimeSpan.FromHours(1))) { if (gun == DateTime.Today) continue; try { if (gun != DateTime.MinValue) Veri.Disk.Yenile(); DiskGecmisi.Kaydet(); gun = DateTime.Today; } catch (Exception e) { Y.Gunluk("disk geçmişi", e); gun = DateTime.Today; } }
         }
         public static void PencereAc()
         {

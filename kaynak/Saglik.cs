@@ -13,6 +13,7 @@ namespace PCRontgeni
 
     static class Saglik
     {
+        public const int BELLEK_DOLU = 90, BASLANGIC_COK = 10;      // "Neden yavaş?" sayfasıyla ortak eşikler
         public static readonly Tembel<List<Bulgu>> Bulgular = new Tembel<List<Bulgu>>(Denetle);
         static List<Bulgu> Denetle()
         {
@@ -46,7 +47,7 @@ namespace PCRontgeni
                 string ekl = r.Lehimli ? " Bellek anakarta lehimli olduğu için eklenemez." : bos > 0 && r.L.Count > 0 && !r.L.Any(x => x.Lehimli) && !Veri.Sis.D.Sanal ? " " + bos + " boş yuva görünüyor; " + (r.L[0].Tur + " " + r.L[0].Bicim).Trim() + " eklenebilir." : "";
                 if (r.Toplam < 7.5 * 1073741824) ek(r.Toplam < 5 * 1073741824.0 ? Durum.Uyari : Durum.Bilgi, "Bellek az: " + Y.Boyut(r.Toplam), "Bugünkü tarayıcı ve ofis kullanımı için 8 GB rahat bir alt sınırdır." + ekl, "ram");
                 else ek(Durum.Iyi, "Bellek yeterli", Y.Boyut(r.Toplam) + (r.L.Count > 0 ? ", " + r.L.Count + " modül" : ""), "ram");
-                if (m.Yuk >= 90) ek(Durum.Uyari, "Belleğin %" + m.Yuk + "'i dolu", "Şu an açık olan programlar belleği tüketiyor. Canlı izleme sayfasında en çok kullananları görebilirsiniz.", "canli");
+                if (m.Yuk >= BELLEK_DOLU) ek(Durum.Uyari, "Belleğin %" + m.Yuk + "'i dolu", "Şu an açık olan programlar belleği tüketiyor. Canlı izleme sayfasında en çok kullananları görebilirsiniz.", "canli");
             });
             dene("batarya", () =>
             {
@@ -79,7 +80,7 @@ namespace PCRontgeni
                 var a = Antivirusler(); if (a != null) { if (a.Count == 0) ek(Durum.Kotu, "Antivirüs bulunamadı", "Windows Güvenliği'ni açın.", "guvenlik"); else if (!a.Any(x => x.Item2)) ek(Durum.Kotu, "Antivirüs koruması kapalı", string.Join(", ", a.Select(x => x.Item1).ToArray()), "guvenlik"); else if (a.Any(x => x.Item2 && !x.Item3)) ek(Durum.Uyari, "Antivirüs tanımları eski", a.First(x => x.Item2).Item1 + " güncellenmeli.", "guvenlik"); else ek(Durum.Iyi, "Antivirüs açık ve güncel", a.First(x => x.Item2).Item1, "guvenlik"); }
                 string db, da; var dd = Destek(out db, out da); if (dd != Durum.Yok) ek(dd, db, da, "windows");
             });
-            dene("başlangıç", () => { int n = Gecmis.Baslangiclar().Count(x => x.Acik); if (n > 10) ek(Durum.Bilgi, n + " program Windows ile birlikte açılıyor", "Gereksizleri kapatmak açılışı hızlandırır.", "hizlandir"); });
+            dene("başlangıç", () => { int n = Gecmis.Baslangiclar().Count(x => x.Acik); if (n > BASLANGIC_COK) ek(Durum.Bilgi, n + " program Windows ile birlikte açılıyor", "Gereksizleri kapatmak açılışı hızlandırır.", "hizlandir"); });
             dene("ağ", () => { int n = AgTara.YeniSayisi(); if (n > 0) ek(Durum.Bilgi, "Ağınızda tanımadığınız " + n + " cihaz olabilir", "Taramada listeye yeni eklendi. Sizinse \"Tanıyorum\" deyin.", "agtara"); });
             return l.OrderByDescending(x => x.D).ToList();
         }

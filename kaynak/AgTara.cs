@@ -189,6 +189,7 @@ namespace PCRontgeni
     static class AgSayfa
     {
         static string sonGecit; static List<AgCihaz> sonListe;
+        public static void Unut() { sonListe = null; sonGecit = null; }      // kayıt silinince eski liste ekranda kalmasın
         public static UIElement Yap(AnaPencere p)
         {
             var sp = new StackPanel { MaxWidth = 1500 }; var ic = new StackPanel(); var dg = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) }; var du = Arayuz.Yazi("", 13.5, "Ikincil"); du.VerticalAlignment = VerticalAlignment.Center; var liste = new StackPanel(); Button b = null;
